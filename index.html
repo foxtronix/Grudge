@@ -11,12 +11,14 @@ html,body{height:100%;background:#000;color:#f6ece0;font:600 17px/1.4 -apple-sys
 main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 canvas{image-rendering:pixelated;border-radius:50%;display:block;flex:none}
 #info{color:#9b8f86;font-size:14px;min-height:20px;text-align:center;padding:0 16px}
-#go,#menu{width:min(100%,430px);padding:0 18px}
+#go,#menu,#obdBox{width:min(100%,430px);padding:0 18px}
 #go p{color:#c4b2a6;font-weight:400;font-size:15px;text-align:center;margin-top:10px}
 button{font:inherit;color:#fff;background:#2c2422;border:0;min-height:50px;padding:10px 14px;width:100%}
 .main{background:#d92a1c;font-size:20px;min-height:60px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
-#menu{position:fixed;left:50%;transform:translateX(-50%);bottom:0;background:#14100f;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+#menu,#obdBox{position:fixed;left:50%;transform:translateX(-50%);bottom:0;background:#14100f;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+#obdText{font-size:18px;margin:2px 4px 14px;-webkit-user-select:text;user-select:text}
+#obdBox button+button{margin-top:8px}
 #menu .two{margin:0 0 8px}
 button small{display:block;font-weight:400;font-size:13px;color:#c4b2a6}
 [hidden]{display:none!important}
@@ -28,11 +30,12 @@ button:focus-visible{outline:3px solid #ffa02e}
 <div id="info" role="status"></div>
 <div id="go"><button class="main" id="start">Start the drive</button>
 <div class="two"><button id="obd1">Connect OBD</button><button id="demo">Demo drive</button></div>
-<p>Set this up while parked. Tap the face later for the menu.</p></div>
+<p>Set this up while parked. Tap the face later for the menu. Version 0.7</p></div>
 </main>
 <div id="menu" hidden>
 <div class="two"><button id="mBg"></button><button id="mTalk"></button><button id="mJoke"></button><button id="mWild"></button><button id="mVoice"></button><button id="mHear">Hear the voices<small>Tap to test</small></button><button id="obd2">Connect OBD</button><button id="end">End the trip</button></div>
 <button id="close">Close</button></div>
+<div id="obdBox" hidden role="alert"><p id="obdText"></p><button class="main" id="obdTry"></button><button id="obdClose">Close</button></div>
 <script>
 {
 const $ = (i) => document.getElementById(i),
@@ -3383,16 +3386,17 @@ const cmd = (c_, ms = 1500, want = '') =>
   new Promise((res) => {
     const end = (v) => {
       clearTimeout(to);
-      done = null;
+      if (done === got) done = null;
       res(v);
     };
     const to = setTimeout(end, ms, '');
     buf = '';
-    done = () => {
+    const got = () => {
       const a = buf.replace(/[\s>]/g, '').toUpperCase();
       buf = '';
       if (!want || a.includes(want) || /NODATA|ERROR|STOPPED|UNABLE|\?/.test(a)) end(a);
     };
+    done = got;
     const d = new TextEncoder().encode(c_ + '\r');
     (wr.properties.writeWithoutResponse && wr.writeValueWithoutResponse ? wr.writeValueWithoutResponse(d) : wr.writeValue(d)).catch(() => end(''));
   });
@@ -3403,72 +3407,116 @@ const pid = async (p) => {
   const b = (a.slice(i + 4, i + 12).match(/[0-9A-F]{2}/g) || []).map((h) => parseInt(h, 16));
   return b.length ? b : null;
 };
-let linking = false,
-  link = 0;
-async function obd() {
-  if (!navigator.bluetooth) {
-    info(`Open this page in ${IOS ? 'Bluefy' : 'Chrome'} to connect OBD`);
-    return;
-  }
-  if (linking) return;
-  linking = true;
-  const me = ++link; /* a new connection ends the old one */
-  try {
-    info('Choose your OBD adapter');
-    const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: OS });
-    info('Connecting to ' + (dev.name || 'adapter'));
-    const srv = await dev.gatt.connect();
-    let rx = null;
-    wr = null;
-    for (const s of await srv.getPrimaryServices()) {
-      let n = null,
-        w = null;
-      for (const c_ of await s.getCharacteristics()) {
-        if (!n && (c_.properties.notify || c_.properties.indicate)) n = c_;
-        if (!w && (c_.properties.writeWithoutResponse || c_.properties.write)) w = c_;
-      }
-      if (n && w) {
-        rx = n;
-        wr = w;
-        break;
-      }
-    }
-    if (!wr) throw Error('This device is not an OBD adapter');
-    await rx.startNotifications();
-    rx.addEventListener('characteristicvaluechanged', (e) => {
+let tries = 0,
+  link = 0,
+  unhear = () => {};
+/* the OBD box: says what is happening, and stays until it is closed */
+function tell_(text, again = 'Try again') {
+  $('obdBox').hidden = false;
+  $('menu').hidden = true;
+  $('obdText').textContent = text;
+  $('obdTry').hidden = !again;
+  $('obdTry').textContent = again;
+}
+function obdLost() {
+  link++;
+  unhear(); /* or every answer would be read twice after a reconnect */
+  obdOn = HASR = HASF = false;
+  Object.assign(S, { temp: 90, iat: 36, mix: 0, lh: 0 });
+  if (running) S.rpm = 1500;
+}
+const COPY = 'Copy the link',
+  late = (p, ms, text) => Promise.race([p, nap(ms).then(() => Promise.reject(Error(text)))]);
+/* an adapter can have several services: use the first one that answers like an ELM327 */
+async function findElm(srv) {
+  let found = false;
+  for (const s of await srv.getPrimaryServices()) {
+    const all = await s.getCharacteristics(),
+      rx = all.find((c_) => c_.properties.notify || c_.properties.indicate),
+      tx_ = all.find((c_) => c_.properties.writeWithoutResponse || c_.properties.write);
+    if (!rx || !tx_) continue;
+    found = true;
+    const hear = (e) => {
       buf += new TextDecoder().decode(e.target.value);
       if (buf.includes('>') && done) done();
-    });
+    };
+    try {
+      await rx.startNotifications();
+    } catch {
+      continue;
+    }
+    rx.addEventListener('characteristicvaluechanged', hear);
+    unhear = () => rx.removeEventListener('characteristicvaluechanged', hear);
+    wr = tx_;
+    if ((await cmd('ATZ', 3000)) || (await cmd('ATI', 2000))) return;
+    unhear();
+  }
+  throw Error(
+    found
+      ? 'The adapter does not answer. Unplug it, plug it in again and retry.'
+      : 'This device is not an OBD adapter I know. Choose another one from the list.',
+  );
+}
+/* the list must open first, straight from the tap: phones block it after any other question */
+async function obd() {
+  if (!navigator.bluetooth)
+    return IOS
+      ? tell_('Safari and Chrome on iPhone cannot use Bluetooth. Install the free app Bluefy and open this page inside it.', COPY)
+      : tell_('This browser cannot use Bluetooth. Open this page in Google Chrome, not inside WhatsApp or Instagram.', COPY);
+  const my = ++tries;
+  let me = 0,
+    dev = null;
+  tell_(
+    'Choose your OBD adapter from the list. No list, or an empty one? Turn on Bluetooth and Location, allow them for this browser, and turn the ignition on.',
+  );
+  try {
+    dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: OS });
+    if (my !== tries) return;
+    obdLost();
+    me = link;
     dev.addEventListener('gattserverdisconnected', () => {
-      if (me !== link) return;
-      link++;
-      obdOn = false;
-      HASR = HASF = false;
-      Object.assign(S, { temp: 90, iat: 36, mix: 0, lh: 0 });
-      if (running) S.rpm = 1500;
-      info('OBD disconnected, using GPS');
+      if (me !== link || !obdOn) return;
+      obdLost();
+      tell_('The OBD adapter disconnected. Grudge uses GPS now.');
     });
-    info('Talking to the car');
-    for (const c_ of ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0']) await cmd(c_, 2500);
+    tell_(`Step 1 of 3: connecting to ${dev.name || 'the adapter'}`, '');
+    const srv = await late(
+      dev.gatt.connect(),
+      20000,
+      'The adapter did not connect. Close other OBD apps, and do not pair it in the Bluetooth settings.',
+    );
+    tell_('Step 2 of 3: the adapter is connected, testing it', '');
+    await findElm(srv);
+    tell_('Step 3 of 3: the adapter works, asking the car', '');
+    for (const c_ of ['ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0']) await cmd(c_, 2500);
     let ok = null;
     for (let i = 0; i < 3 && !ok; i++) {
       await cmd('0100', 9000);
       ok = await pid('0C');
     }
-    if (!ok) throw Error('The car did not answer. Turn the ignition on');
+    if (!ok) throw Error('The adapter works, but the car did not answer. Turn the ignition on and retry.');
+    if (me !== link) return;
     obdOn = HASR = true;
-    HASF = false;
-    running = true;
+    if (demo || !running || !permitted) await begin(false);
     ui_();
+    $('obdBox').hidden = true;
     poll(me);
   } catch (e) {
-    info(e.name === 'NotFoundError' ? 'No adapter chosen' : 'OBD: ' + e.message);
-  } finally {
-    linking = false;
+    if (my !== tries) return;
+    if (dev) dev.gatt.disconnect?.();
+    const off = !dev && navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability().catch(() => true));
+    if (off) tell_('Bluetooth is off, or this browser is not allowed to use it. Turn it on in the phone settings.');
+    else if (dev) tell_(e.message);
+    else if (e.name === 'NotFoundError')
+      tell_(
+        'No adapter chosen. If the list was empty: turn on Bluetooth and Location, allow "Nearby devices" for this browser, plug in the adapter and turn the ignition on.',
+      );
+    else tell_('The phone did not open the list: ' + e.message);
   }
 }
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 async function poll(me) {
+  const ask = (p) => (me === link ? pid(p) : null); /* a new connection silences this one */
   let n = 0,
     fuelRate = true,
     codes = -1,
@@ -3479,7 +3527,7 @@ async function poll(me) {
       await nap(500);
       continue;
     }
-    let b = await pid('0C');
+    let b = await ask('0C');
     miss = b ? 0 : miss + 1;
     if (running && b && b.length > 1) S.rpm = (b[0] * 256 + b[1]) / 4;
     /* no answer 5 times: the ignition is off */
@@ -3489,34 +3537,34 @@ async function poll(me) {
       await nap(1000);
       continue;
     }
-    b = await pid('0D');
+    b = await ask('0D');
     if (b) newSpeed(b[0]);
     const k = slow[n++ % 4];
     if (k === '05') {
-      b = await pid('05');
+      b = await ask('05');
       if (b) S.temp = b[0] - 40;
     } else if (k === '0F') {
-      b = await pid('0F');
+      b = await ask('0F');
       if (b) S.iat = b[0] - 40;
     } else if (k === 'trim') {
-      const a = await pid('06'),
-        c_ = await pid('07');
+      const a = await ask('06'),
+        c_ = await ask('07');
       if (a) S.mix = ((a[0] - 128) * 100) / 128 + (c_ ? ((c_[0] - 128) * 100) / 128 : 0);
     } else {
-      b = fuelRate ? await pid('5E') : null;
+      b = fuelRate ? await ask('5E') : null;
       if (b && b.length > 1) {
         S.lh = (b[0] * 256 + b[1]) / 20;
         HASF = true;
       } else {
         fuelRate = false;
-        b = await pid('10');
+        b = await ask('10');
         if (b && b.length > 1) {
           S.lh = (((b[0] * 256 + b[1]) / 100) * 3600) / 14.7 / 745;
           HASF = true;
         }
       }
     }
-    if (n % 200 === 5) {
+    if (n % 200 === 5 && me === link) {
       const a = await cmd('0101', 2000, '4101'),
         i = a.indexOf('4101');
       if (i >= 0) {
@@ -3546,6 +3594,11 @@ let permitted = false,
 async function begin(d) {
   if (starting) return;
   starting = true;
+  if (demo && !d) {
+    /* a demo drive never counts as a real trip */
+    t = NEW();
+    wasOn = false;
+  }
   demo = d;
   HB = d ? 20 : 13;
   voiceOn();
@@ -3574,17 +3627,21 @@ async function begin(d) {
 }
 $('start').addEventListener('click', () => begin(false));
 $('demo').addEventListener('click', () => begin(true));
-for (const i of ['obd1', 'obd2'])
-  $(i).addEventListener('click', async () => {
-    if (demo) {
-      demo = false;
-    }
-    $('menu').hidden = true;
-    if (!permitted || !running) begin(false);
-    await obd();
-  });
+for (const i of ['obd1', 'obd2']) $(i).addEventListener('click', obd);
+$('obdTry').addEventListener('click', () => {
+  if ($('obdTry').textContent !== COPY) return obd();
+  navigator.clipboard?.writeText(document.URL).then(
+    () => tell_('Link copied. Paste it in the other browser.', ''),
+    () => tell_(document.URL, ''),
+  );
+});
+$('obdClose').addEventListener('click', () => {
+  $('obdBox').hidden = true;
+});
 cv.addEventListener('click', () => {
   AC?.resume(); /* a phone call can pause the sound */
+  if (running && !demo && !motionOK) sensors(); /* iPhone allows this question only from a tap */
+  $('obdBox').hidden = true;
   if (running) $('menu').hidden = !$('menu').hidden;
 });
 $('close').addEventListener('click', () => {
@@ -3688,7 +3745,7 @@ function status(dt) {
   a.push(geoErr || (!lastFix ? 'Waiting for GPS' : old > 8000 ? 'GPS lost' : `GPS ±${rd(fixAcc)} m`));
   if (!motionOK) a.push('no motion sensor');
   if (!HASR) a.push('no RPM without OBD');
-  if (!lock) a.push('set Auto-Lock to Never');
+  if (!lock) a.push(IOS ? 'set Auto-Lock to Never' : 'keep the screen on');
   info(a.join(', '));
 }
 const fit = () => {
