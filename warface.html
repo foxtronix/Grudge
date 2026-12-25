@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Grudge</title>
+<meta name="apple-mobile-web-app-title" content="Grudge">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#000000">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#f6ece0;font:600 17px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+canvas{image-rendering:pixelated;border-radius:50%;display:block;flex:none}
+#info{color:#9b8f86;font-size:14px;min-height:20px;text-align:center;padding:0 16px}
+#go,#menu{width:min(100%,430px);padding:0 18px}
+#go p{color:#c4b2a6;font-weight:400;font-size:15px;text-align:center;margin-top:10px}
+button{font:inherit;color:#fff;background:#2c2422;border:0;min-height:50px;padding:10px 14px;width:100%}
+.main{background:#d92a1c;font-size:20px;min-height:60px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+#menu{position:fixed;left:50%;transform:translateX(-50%);bottom:0;background:#14100f;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+#menu .two{margin:0 0 8px}
+button small{display:block;font-weight:400;font-size:13px;color:#c4b2a6}
+[hidden]{display:none!important}
+button:focus-visible{outline:3px solid #ffa02e}
+@media(orientation:landscape){main{flex-direction:row;gap:24px}#go{width:300px}#info{max-width:180px}}
+</style></head><body>
+<main id="stage">
+<canvas id="cv" width="160" height="160" role="img" aria-label="War helmet face. Tap for the menu."></canvas>
+<div id="info" role="status"></div>
+<div id="go"><button class="main" id="start">Start the drive</button>
+<div class="two"><button id="obd1">Connect OBD</button><button id="demo">Demo drive</button></div>
+<p>Set this up while parked. Tap the face later for the menu.</p></div>
+</main>
+<div id="menu" hidden>
+<div class="two"><button id="mBg"></button><button id="mTalk"></button><button id="mJoke"></button><button id="mWild"></button><button id="obd2">Connect OBD</button><button id="end">End the trip</button></div>
+<button id="close">Close</button></div>
+<span id="msg" hidden></span>
+<script>
+{
+const $=i=>document.getElementById(i),TAU=Math.PI*2,{sin,cos,abs,min,max,exp,PI}=Math;
+const cl=(v,a,b)=>max(a,min(b,v)),mix=(a,b,t)=>a+(b-a)*t;
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const RAT={R:120,1:125,2:72,3:49,4:36,5:28,6:22},GEARS=['R','N','1','2','3','4','5','6'];
+const PRE={Off:[0,0,'N',25,0],'Cold start':[0,1200,'N',12,0],Idle:[0,800,'N',90,0],Revving:[0,4200,'N',92,0],Cruise:[90,2000,'6',90,0],'Flat out':[150,3300,'6',95,0],'Shift up':[62,4460,'2',92,0],'Shift down':[34,950,'5',90,0],Reverse:[8,960,'R',90,0],Redline:[128,6300,'3',98,0],Overheating:[60,2150,'4',118,0],'Engine fault':[40,1950,'3',92,1]};
+let S={speed:0,rpm:800,gear:'N',temp:90,fault:0,iat:36,mix:0,lh:.8,l100:8,mf:0,mm:0},mode='',clk=0,ped=0;
+const calc=()=>{S.rpm=S.gear==='N'?800:cl(S.speed*RAT[S.gear],800,7000)};
+
+/* Rules: first match wins. Real car data can feed S later. */
+function mood(){const{speed:v,rpm:r,gear:g,temp:t}=S;
+ if(t>=110)return['hot','Too hot, stop safely',1];
+ if(S.fault)return['fault','Check engine',1];
+ if(r<300&&v<1)return['off','Engine off'];
+ if(r>=6000)return['red','Redline!',1];
+ if(g==='R')return['rev','Reversing'];
+ if(+g&&+g<6&&r>=4000)return['up','Shift up to '+(+g+1)];
+ if(+g>1&&v>3&&r<1200)return['down','Shift down to '+(+g-1)];
+ if(t<50)return['cold','Warming up, go easy'];
+ if(v<1)return r>2500?['gas','Let me loose!']:['idle','Waiting for war'];
+ return v>110?['fast','Full attack!']:v>50?['run','Cruising']:['trot','Rolling'];}
+
+let D={speed:0,rpm:800,temp:90};
+/* his name: change it here, and in the title at the top of the file */
+const NAME='Grudge';const ui=()=>{};let HASR=false,HASF=false,demo=false,HB=13;const OY=24,BOT=126;
+function box(dt,shift){if(S.speed<.4)S.gear='N';else if(S.gear==='N')S.gear='1';
+ const g=+S.gear;if(g){const r=S.speed*RAT[g];if(r>shift&&g<6)S.gear=''+(g+1);else if(r<1450&&g>1)S.gear=''+(g-1)}
+ S.rpm=mix(S.rpm,S.gear==='N'?800:cl(S.speed*RAT[S.gear],950,7000),1-exp(-dt*9));ui()}
+/* [seconds, target speed, target temperature, shift RPM] */
+const ROAD=[[4,0,30,4300],[13,118,90,4300],[5,85,90,4300],[8,165,97,6600],[6,80,118,4300],[7,60,91,4300],[7,0,90,4300],[3,0,90,4300]];
+function drive(dt){if(mode==='pedal'){const was=S.speed;S.speed=cl(S.speed+(ped>0?17*(1-S.speed/210):ped<0?-42:-4)*dt,0,180);if(was||ped>0||S.rpm>810)box(dt,5000);return}
+ clk+=dt;let t=clk,i=0;while(i<ROAD.length&&t>ROAD[i][0])t-=ROAD[i++][0];
+ if(i>=ROAD.length){clk=0;S.temp=15;S.speed=0;return}
+ const[,v,q,sh]=ROAD[i];S.speed+=cl(v-S.speed,-18*dt,13*dt);S.temp+=cl(q-S.temp,-9*dt,8*dt);box(dt,sh)}
+/* ---------- pixel engine: 160 x 120 real pixels, doubled it fills a 320 x 240 screen ---------- */
+let GH=102;const GW=160,FH=160,N_=GW*FH,cv=$('cv'),C=cv.getContext('2d'),img=C.createImageData(GW,FH),F=new Uint32Array(img.data.buffer),M=new Uint8Array(N_);
+const fl=Math.floor,rd=Math.round,K=h=>(0xff000000|parseInt(h.slice(5,7),16)<<16|parseInt(h.slice(3,5),16)<<8|parseInt(h.slice(1,3),16))>>>0;
+const BY=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>(v+.5)/16),bay=(x,y)=>BY[(y&3)*4+(x&3)];
+const px=(x,y,k)=>{x=fl(x);y=fl(y);if(x>=0&&y>=0&&x<GW&&y<GH)F[y*GW+x]=k};
+const rc=(x,y,w,h,k)=>{x=rd(x);y=rd(y);for(let j=max(0,y);j<min(GH,y+rd(h));j++)for(let i=max(0,x);i<min(GW,x+rd(w));i++)F[j*GW+i]=k};
+const scan=(p,f)=>{let a=1e9,b=-1e9;for(const q of p){a=min(a,q[1]);b=max(b,q[1])}for(let y=max(0,fl(a));y<=min(GH-1,b);y++){const s=[],Y=y+.5;for(let i=0;i<p.length;i++){const u=p[i],v=p[(i+1)%p.length];if(u[1]<=Y!==v[1]<=Y)s.push(u[0]+(Y-u[1])/(v[1]-u[1])*(v[0]-u[0]))}s.sort((m,n)=>m-n);for(let i=0;i+1<s.length;i+=2)for(let x=max(0,rd(s[i]));x<min(GW,rd(s[i+1]));x++)f(x,y)}};
+const pol=(p,k)=>scan(p,typeof k==='function'?k:(x,y)=>{F[y*GW+x]=k});
+const disc=(x,y,r,k,a=1)=>{for(let j=fl(y-r);j<=y+r;j++)for(let i=fl(x-r);i<=x+r;i++)if((i+.5-x)**2+(j+.5-y)**2<=r*r&&(a>=1||bay(i&3,j&3)<a))px(i,j,k)};
+const ln=(x0,y0,x1,y1,f)=>{const n=max(1,Math.ceil(max(abs(x1-x0),abs(y1-y0))));for(let i=0;i<=n;i++)f(fl(mix(x0,x1,i/n)),fl(mix(y0,y1,i/n)))};
+const hs=n=>{const v=sin(n*127.1+3.7)*43758.5453;return v-fl(v)},ns=x=>{const i=fl(x),f=x-i,u=f*f*(3-2*f);return mix(hs(i),hs(i+1),u)};
+/* mask layer: shapes first, then shaded and outlined in one pass */
+const mk=(x,y,v)=>{x=fl(x);y=fl(y);if(x>=0&&y>=0&&x<GW&&y<GH)M[y*GW+x]=v},mp=(p,v)=>scan(p,(x,y)=>{M[y*GW+x]=v});
+const md=(x,y,r,v,r0=0)=>{for(let j=fl(y-r);j<=y+r;j++)for(let i=fl(x-r);i<=x+r;i++){const d=(i+.5-x)**2+(j+.5-y)**2;if(d<=r*r&&d>=r0*r0)mk(i,j,v)}};
+const ml=(a,b,c_,d,w,v)=>ln(a,b,c_,d,(x,y)=>{for(let j=0;j<w;j++)for(let i=0;i<w;i++)mk(x-(w>>1)+i,y-(w>>1)+j,v)});
+const DARK=K('#08070d'),IN=K('#2a0a14');
+const stamp=(pal,out=DARK)=>{for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x,v=M[i];if(v===1){const u=y>0&&M[i-GW]!==1,d=y<GH-1&&M[i+GW]!==1,d2=y<GH-2&&M[i+2*GW]!==1;F[i]=pal[u?0:d?2:d2&&(x+y&1)?2:1]}else if(v===2)F[i]=IN;else if(v===3)F[i]=DARK;else if(v===4)F[i]=pal[0];else if((x&&M[i-1]&&M[i-1]<9)||(x<GW-1&&M[i+1]&&M[i+1]<9)||(y&&M[i-GW]&&M[i-GW]<9)||(y<GH-1&&M[i+GW]&&M[i+GW]<9))F[i]=out}M.fill(0)};
+const G57={1:'00100011000010000100001000010001110',2:'01110100010000100110010001000011111',3:'11110000010000101110000010000111110',4:'00010001100101010010111110001000010',5:'11111100001111000001000011000101110',6:'01110100001000011110100011000101110',Z:'11111000010001000100010001000011111','!':'00100001000010000100001000000000100','?':'01110100010000100110001000000000100'};
+const glyph=(g,x,y,z,k,m)=>{const b=G57[g];if(!b)return;for(let j=0;j<7;j++)for(let i=0;i<5;i++)if(b[j*5+i]==='1'){if(m){for(let q=0;q<z;q++)for(let r=0;r<z;r++)mk(x+i*z+r,y+j*z+q,1)}else rc(x+i*z,y+j*z,z,z,k)}};
+
+/* ---------- palettes ---------- */
+const PAL=Object.fromEntries(Object.entries({bone:'#ffffff #f0e6cc #b59a80',amber:'#fff3a6 #ffa02e #cf4a1c',red:'#ffb48c #ff3a2c #a31432',ice:'#f0fdff #86d6ff #3f7fd0',toxic:'#f0ffb4 #96e03c #3d8f3c',violet:'#f6d8ff #c274ff #6c30bc',gold:'#fffbd0 #ffd23c #d07a18',rose:'#ffd0dc #ff5a86 #a81e58',ash:'#a8a0b4 #776f86 #4a4458'}).map(([k,v])=>[k,v.split(' ').map(K)]));
+const IRON=['#12111c','#242231','#3a384c','#5a586e','#8d8ba0'].map(K),FP=['#4a0e1c','#98201e','#df4a1c','#ff9028','#ffd44e','#fff8cc'].map(K);
+
+/* ---------- backgrounds ---------- */
+let T=2,dist=0,eph=0,steer=0;
+const sky=(st,h=GH)=>{const n=st.length-1;for(let y=0;y<h;y++){const v=y/h*n;for(let x=0;x<GW;x++)F[y*GW+x]=st[min(n,fl(v+bay(x,y)))]}};
+const ridge=(y,amp,len,par,k,top,sd,jag)=>{const o=fl(dist*par);for(let x=0;x<GW;x++){const u=(x+o)/len+sd,h=jag?(ns(u)*.6+ns(u*2.7)*.28+ns(u*7)*.12):.5+.32*sin(u*4)+.18*sin(u*9.1),t=fl(y-h*amp);for(let j=max(0,t);j<GH;j++)F[j*GW+x]=j<t+1?top:k}};
+const roadl=(y,k)=>{for(let i=0;i<7;i++){const x=((i*29-dist*1.5)%203+203)%203-30;rc(x,y+i%3*4,11+i%2*6,1,k)}};
+const BG={
+ Desert:()=>{sky(BG.d||(BG.d=['#24102e','#5e1c3a','#b03a32','#ec7a36','#ffc060'].map(K)),70);const s=K('#fff2b8');disc(128,34,14,s);for(let i=0;i<4;i++)for(let x=110;x<146;x++)if((x-128)**2+(38+i*4-36)**2<200)px(x,38+i*4,K('#f79a48'));
+  ridge(63,20,46,.05,K('#93383a'),K('#c4554a'),1);
+  /* war convoy */for(let i=0;i<3;i++){const x=rd(((i*66-T*3+dist*.06*(i+1))%214+214)%214-28),y=60+i*2+(sin(T*7+i*2)>.4?1:0),k=K('#2e1024');rc(x,y,17,5,k);rc(x+3,y-4,6,4,k);rc(x+13,y-7,1,7,k);rc(x+14,y-7,3,2,K('#d9301f'));rc(x+11,y-3,1,3,k);disc(x+4,y+6,2.4,k);disc(x+13,y+6,2.4,k);px(x+17,y+1,K('#fff2a0'));px(x+18,y+1,K('#ffb040'));for(let j=0;j<5;j++)disc(x-4-j*4,y+5-j*.6,1.5+j*.6,K('#c0604a'),.65-j*.12)}
+  ridge(80,13,38,.35,K('#5a2030'),K('#86343a'),4);rc(0,82,GW,20,K('#381424'));roadl(84,K('#6a2c34'))},
+ Mountains:()=>{sky(BG.m||(BG.m=['#080c26','#141c4c','#2c2f72','#5e4a8c','#a86a8e'].map(K)),74);for(let i=0;i<44;i++)if(sin(T*2+i*5)>-.6)px(hs(i)*GW,hs(i+90)*46,K(i%4?'#8a94d8':'#ffffff'));disc(24,18,9,K('#fff4d0'));disc(28,16,8,K('#141c4c'));
+  ridge(72,44,30,.04,K('#33306a'),K('#6c5c9c'),3,1);ridge(82,34,22,.12,K('#1f2048'),K('#40407c'),8,1);
+  for(let i=0;i<2;i++){const x=rd(((i*104+88-dist*.3)%208+208)%208-40),k=K('#120f2a'),w=K('#ffc04a');rc(x,60,14,24,k);for(let j=0;j<4;j++)rc(x+j*4,57,2,3,k);rc(x+14,68,24,16,k);for(let j=0;j<6;j++)rc(x+14+j*4,66,2,2,k);rc(x+4,65,2,3,w);rc(x+9,65,2,3,w);rc(x+22,73,2,3,w);rc(x+30,73,2,3,w);const q=x+48;rc(q,68,2,16,k);for(const s of[-1,1])for(const a of[0,1,2])ln(q+1,68,q+1+s*(4+a*2),66+a*3,(X_,Y_)=>{px(X_,Y_,k);px(X_,Y_+1,k)})}
+  rc(0,82,GW,20,K('#0d0b20'));roadl(85,K('#3a3874'))},
+ City:()=>{sky(BG.c||(BG.c=['#0c0820','#220f42','#4c1a66','#92286e'].map(K)),76);for(const[w,par,top,k,s]of[[11,.08,62,'#2c1450',5],[15,.3,50,'#150a2c',31]]){const o=fl(dist*par),k0=K(k),W=[K('#ffd45a'),K('#ff5c9c'),K('#50e0ea')];for(let x=0;x<GW;x++){const b=fl((x+o)/w),i=(x+o)-b*w,h=fl(top*(.35+hs(b+s)*.6)),t=84-h;for(let y=t;y<84;y++){const win=i>1&&i<w-2&&i%3!==1&&(y-t)%4===2&&y<80;F[y*GW+x]=win&&hs(b*7+fl(i/3)*3+fl((y-t)/4)*11+s)>.52?W[fl(hs(b+s*2)*3)]:i===0?K('#3e2068'):k0}if(i===fl(w/2)&&hs(b+s)>.7){rc(x,t-5,1,5,k0);if(sin(T*3+b)>0)px(x,t-6,K('#ff3a3a'))}}}
+  rc(0,84,GW,18,K('#0a0616'));roadl(87,K('#ff5c9c'))},
+ Storm:()=>{const f=(T%5.5),z=f<.22?1-f/.22:0;sky(BG.s||(BG.s=['#10141f','#1e2838','#33465a','#56707e'].map(K)),76);if(z>.1){const lx=fl(hs(fl(T/5.5))*120+20);let x=lx,y=8;for(let i=0;i<7;i++){const nx=x+(hs(i+fl(T/5.5)*9)-.5)*18;ln(x,y,nx,y+8,(a,b)=>{px(a,b,K('#ffffff'));px(a+1,b,K('#b8e4ff'))});x=nx;y+=8}}
+  for(let i=0;i<15;i++){const x=((i*31-dist*.05-T*2)%210+210)%210-24;disc(x,4+hs(i)*8,8+hs(i+4)*8,K(i%2?'#0c101a':'#182030'))}ridge(78,26,26,.12,K('#141c28'),K('#38505e'),2,1);rc(0,82,GW,20,K('#0c121a'));roadl(84,K('#46606e'));
+  for(let i=0;i<58;i++){const u=(T*(1.6+hs(i))+hs(i+7))%1,x=(hs(i+20)*200-u*20-dist*.2)%GW;ln((x+GW)%GW,u*GH,(x+GW)%GW-2,u*GH+6,(a,b)=>px(a,b,K('#7fa4b8')))}},
+ Engine:()=>{const a=K('#15161f'),b=K('#1e202c'),m=K('#3b3f50'),l=K('#767c92'),d=K('#0b0b12');for(let y=0;y<GH;y++)for(let x=0;x<GW;x++)F[y*GW+x]=(x>>3)+(y>>3)&1?a:b;
+  const ord=[0,PI,PI,0];for(let i=0;i<4;i++){const x=8+i*40,ph=eph+ord[i],cy=80,ay=cy-cos(ph)*10,axx=x+12+sin(ph)*8,py=ay-Math.sqrt(38*38-(axx-x-12)**2);rc(x-1,6,27,46,m);rc(x+2,8,21,44,d);const hot_=max(0,cos(ph))**6*(D.rpm>300&&(fl((eph+ord[i])/TAU)+i)%2?1:0);if(hot_>.1){rc(x+2,8,21,max(1,py-10),FP[hot_>.6?4:3]);rc(x+7,8,11,max(1,py-12),FP[5])}else rc(x+11,8,3,3,l);
+   ln(x+12,py,axx,ay,(q,r)=>rc(q-2,r,5,1,l));rc(x+3,py-8,19,12,l);rc(x+3,py-8,19,2,K('#b8bed0'));rc(x+3,py-4,19,1,m);rc(x+3,py-2,19,1,m);disc(x+12.5,cy,13,m);disc(x+12.5,cy,11,b);disc(axx+.5,ay,4,l);disc(axx+.5,ay,1.6,d)}},
+ Track:()=>{const h=44,cs=steer*30;sky(BG.t||(BG.t=['#1b3f8f','#2f74c8','#6fb8e8','#ffe2b0'].map(K)),h);ridge(h,10,40,.02,K('#3a6a7a'),K('#5c9aa0'),2);for(let i=0;i<GW;i++)for(let y=h-9;y<h-2;y++)F[y*GW+i]=(i>>1)+(y>>1)&1?K('#33203a'):K(['#ff5a4a','#ffd24a','#ffffff','#4ac0ff'][fl(hs(fl(i/2)*3+fl(y/2)*17+fl(T*3)*.0)*4)]);rc(0,h-10,GW,1,K('#e8e8f0'));rc(0,h-2,GW,2,K('#c8202c'));
+  for(let y=h;y<GH;y++){const u=(y-h+1)/(GH-h),z=1/u,s=fl(z*7+dist*.13)&1,w=9+u*80,cx=80+cs*(1-u)**2;for(let x=0;x<GW;x++){const q=abs(x-cx);F[y*GW+x]=q<w?(q<1+u*1.6&&s?K('#f4f0e4'):s?K('#45424f'):K('#3e3b48')):q<w+2+u*8?(s?K('#f4f0e4'):K('#d8262c')):s?K('#3f8f3a'):K('#357a34')}}},
+ Inferno:()=>{sky(BG.i||(BG.i=['#140408','#34080e','#6e1412','#c03a16'].map(K)),76);ridge(74,46,36,.04,K('#2a080e'),K('#8a2416'),6,1);for(const x0 of[26,132])for(let i=0;i<7;i++){const u=((T*.22+i/7)%1);disc(x0+sin(i*3+u*4)*6-dist*.01%20,40-u*42,3+u*7,K('#3c1014'),.8-u*.7)}
+  for(let y=74;y<GH;y++)for(let x=0;x<GW;x++){const v=ns((x+dist*.5)*.11+sin(y*.4+T)*.8)+ns(y*.3-T*.7+x*.05);F[y*GW+x]=v>1.35?FP[5]:v>1.12?FP[4]:v>.9?FP[3]:v>.62?FP[2]:K('#5a1010')}
+  for(let i=0;i<20;i++){const u=(T*(.2+hs(i)*.3)+hs(i+3))%1;px(hs(i+8)*GW+sin(T*2+i)*4,GH-u*GH,FP[u<.5?4:2])}},
+ Black:()=>F.fill(K('#050408'))};
+const NAMES=['Desert','Mountains','City','Storm','Engine','Track','Inferno','Black'];let bg='Desert';try{const v=localStorage.getItem('face-bg');if(NAMES.includes(v))bg=v}catch{}
+
+/* ---------- expressions ----------
+ k eye type, ew/eh size, sl slant (evil + / worried -), lo lower lid, pu pupil size, slit, by brow lift, b2 right brow lift, wk right eye open,
+ mw/mc/mo mouth width, curve, opening, ma tilt, mt mouth type, c colour */
+const B={ew:26,eh:17,sl:.4,lo:0,pu:1,by:0,b2:0,wk:1,mw:20,mc:7,mo:0,ma:0,lx:0,ly:0,rol:0,sz:1,vis:0,fire:0,eyef:0,exh:.25},NK=Object.keys(B);
+const E={
+ off:{c:'ash',k:'shut',eh:0,sl:0,mw:9,mc:-1,ly:4,exh:0,by:-3},idle:{c:'bone',eh:14,mt:'fang',ma:-2},cold:{c:'ice',eh:12,sl:-.12,mo:7,mc:0,mw:18,exh:.35,by:1},
+ gas:{c:'amber',slit:1,eh:19,sl:.5,mo:12,mc:9,mw:26,eyef:.7,fire:.35,exh:1},trot:{c:'bone',eh:16,mo:5,mc:8,mw:21},run:{c:'bone',eh:13,sl:.48,mo:7,mc:9,mw:24,exh:.45},
+ fast:{c:'amber',slit:1,ew:28,eh:21,sl:.42,mo:23,mc:9,mw:27,fire:.5,exh:1,eyef:.35,ly:-2},red:{c:'red',slit:1,ew:29,eh:19,sl:.68,mo:14,mc:12,mw:31,eyef:1,fire:1,exh:1.2},
+ up:{c:'amber',k:'up',mo:9,mc:9,mw:24,by:3},down:{c:'bone',k:'down',mc:-5,mw:16},rev:{c:'bone',eh:15,lx:-9,rol:-.08,mt:'fang',ma:3,mw:16},
+ hot:{c:'red',eh:9,sl:-.35,lo:.2,mo:9,mc:-5,mw:18,exh:.1,by:1},fault:{c:'red',eh:15,sl:.6,mc:-6,mw:22,mo:8},drift:{c:'amber',slit:1,eh:17,sl:.55,mo:11,mc:10,mw:26,exh:1},
+ brake:{c:'bone',k:'pop',mt:'o',sz:1.1,by:7,sl:-.1,exh:0}};
+const X_={ /* extra expressions: name shown on the button */
+ Grin:{c:'amber',eh:15,mo:11,mc:12,mw:28},Smirk:{c:'bone',eh:10,sl:.35,mt:'fang',mc:5,ma:-7,mw:18,b2:4,rol:.05},Laugh:{c:'amber',k:'happy',mo:16,mc:11,mw:26,by:3},'War cry':{c:'red',slit:1,ew:28,eh:20,sl:.5,mo:27,mc:5,mw:23,ly:-3,fire:.7,exh:1.2,eyef:.3},
+ Rage:{c:'red',slit:1,eh:15,sl:.85,mo:10,mc:-4,mw:29,eyef:1.1,exh:1.2},Growl:{c:'amber',eh:9,sl:.6,mo:7,mc:-6,mw:25,ma:3},Sneaky:{c:'toxic',slit:1,eh:8,lo:.15,sl:.3,mt:'fang',mc:10,mw:24,ly:3},Suspicious:{c:'bone',eh:14,sl:.25,wk:.42,b2:-1,by:3,mt:'line',mc:0,ma:3,mw:13,rol:-.06},
+ Shocked:{c:'bone',k:'pop',mt:'o',by:8,sl:-.15},Dizzy:{c:'violet',k:'spiral',mt:'wave',mw:16,sl:-.1},Victory:{c:'gold',k:'star',mo:15,mc:11,mw:26,by:3,exh:1},'Target locked':{c:'red',k:'aim',mo:7,mc:9,mw:22,sl:.5},
+ 'Love this car':{c:'rose',k:'heart',mo:9,mc:11,mw:22,by:3},Broken:{c:'ash',k:'cross',mt:'wave',mw:15,sl:-.2,ly:3,exh:0},Bored:{c:'bone',eh:8,sl:0,mt:'line',mc:0,mw:12,exh:.1},Disgusted:{c:'toxic',eh:10,sl:.2,lo:.25,mt:'wave',mw:19,b2:3},
+ Crying:{c:'ice',eh:15,sl:-.5,mo:9,mc:-8,mw:18,by:2},Boss:{c:'gold',vis:1,mt:'fang',mc:7,ma:-5,mw:20,exh:.9},Possessed:{c:'violet',k:'blank',ew:28,eh:21,sl:.3,mo:20,mc:12,mw:31,rol:.14,exh:1},Reaper:{c:'bone',k:'skull',mo:9,mc:3,mw:22,sl:.2,fire:.5},
+ Wink:{c:'amber',k:'wink',eh:15,mo:7,mc:9,mw:23,ma:-4,rol:.06},Maniac:{c:'red',ew:29,eh:23,sl:.12,wk:.5,pu:.5,by:4,b2:-3,mo:17,mc:13,mw:32,rol:.1,exh:1},'Evil plan':{c:'toxic',eh:11,sl:.55,b2:5,mt:'fang',mc:9,ma:-4,mw:22,ly:2},
+ 'Gear head':{c:'amber',k:'gear',mo:8,mc:10,mw:24,sl:.3},Nitro:{c:'ice',k:'bolt',mo:16,mc:11,mw:28,by:3,exh:1.2,fire:.25},Hypno:{c:'violet',k:'rings',mt:'fang',mc:9,mw:22,sl:.3},Scanner:{c:'red',k:'scan',mt:'line',mc:0,mw:15,sl:.3},
+ Pirate:{c:'gold',k:'patch',eh:15,sl:.45,mo:9,mc:9,mw:24,ma:-3},Whistle:{c:'bone',eh:14,sl:0,by:5,mt:'o',lx:3},Nervous:{c:'bone',eh:18,sl:-.3,pu:.55,by:4,mo:7,mc:-1,mw:20},Sleepy:{c:'bone',eh:5,sl:-.1,mt:'line',mc:0,mw:9,by:-2,exh:.05,ly:3},
+ Thirsty:{c:'gold',k:'drop',mt:'wave',mw:16,sl:-.2},Party:{c:'rose',k:'happy',mo:15,mc:11,mw:27,by:4,exh:1},Static:{c:'bone',k:'tv',mt:'wave',mw:22,sl:0},Confused:{c:'violet',k:'ask',mt:'wave',mw:13,sl:-.15,b2:4,rol:-.08},Hunter:{c:'red',eh:6,sl:.8,ew:29,slit:1,mt:'line',mc:3,mw:17,ly:4,exh:.6},
+ Tired:{c:'bone',eh:9,sl:-.2,lo:.1,mt:'line',mc:-3,mw:13,by:-1,exh:.1,ly:3},Exhausted:{c:'ash',k:'squint',mt:'wave',mw:17,sl:-.2,exh:0,ly:4,rol:.07},'Clock watcher':{c:'gold',k:'clock',mt:'line',mc:0,mw:13,sl:.1,b2:3},Impatient:{c:'red',eh:10,sl:.45,mt:'line',mc:-4,mw:17,ma:3},
+ 'Side eye':{c:'bone',eh:11,sl:.15,lo:.1,mt:'line',mc:-1,mw:13,ma:-3,rol:.04},Headache:{c:'red',k:'squint',mo:7,mc:-6,mw:21,sl:.5},Zen:{c:'toxic',k:'shut',mc:8,mt:'fang',mw:17,sl:0,by:2,exh:.1},Proud:{c:'gold',eh:12,lo:.2,sl:.2,by:4,mo:6,mc:11,mw:23,ly:-2},'Battle ready':{c:'amber',k:'flame',mo:11,mc:10,mw:27,sl:.55,exh:1.2},
+ Guzzler:{c:'gold',k:'gauge',mo:9,mc:-5,mw:19,sl:-.2,by:2},Breathless:{c:'red',eh:17,sl:-.35,pu:.6,mt:'o',by:4,exh:.1},Choking:{c:'toxic',k:'cross',mt:'wave',mw:17,sl:-.15,exh:0},Lightheaded:{c:'ice',k:'spiral',mt:'o',sl:-.25,by:3,exh:.6},'Eye roll':{c:'bone',eh:16,lo:.08,sl:.05,by:4,mt:'line',mc:-2,mw:14,ma:2,rol:.05},'Mocking laugh':{c:'toxic',k:'wink',eh:12,lo:.2,sl:.3,mo:14,mc:11,mw:27,ma:-4,rol:.08},Clown:{c:'rose',k:'cross',mo:15,mc:13,mw:31,by:5,sl:-.1,exh:.8},Unimpressed:{c:'bone',eh:7,sl:.02,mt:'line',mc:-1,mw:18,b2:4},Storyteller:{c:'gold',eh:13,lo:.12,sl:.15,b2:5,mt:'fang',mc:8,mw:20,rol:-.05},Respect:{c:'gold',eh:14,lo:.12,sl:.3,by:2,mt:'fang',mc:8,mw:22,exh:.5},'War paint':{c:'red',eh:17,sl:.6,slit:1,mo:10,mc:9,mw:27,exh:1.2},'Golden king':{c:'gold',eh:12,sl:.45,lo:.1,mo:9,mc:11,mw:26,by:1,exh:1},'Blood oath':{c:'red',k:'flame',mo:14,mc:12,mw:30,sl:.45,exh:1.3,fire:.3},Heartbroken:{c:'rose',k:'bheart',mt:'wave',mw:17,sl:-.4,by:2},Moonlight:{c:'ice',k:'moon',mt:'fang',mc:7,mw:20,sl:.1,by:2,exh:.2},Philosopher:{c:'violet',eh:11,lo:.15,sl:-.05,b2:5,mt:'line',mc:3,mw:13,rol:-.05},'Cold stare':{c:'ice',eh:10,sl:.5,slit:1,mt:'line',mc:0,mw:18}};
+
+E.crev={c:'ice',eh:18,sl:-.3,pu:.5,by:4,mo:9,mc:-4,mw:22};
+const X={...B},V=Object.fromEntries(NK.map(k=>[k,0]));let kind='eye',mt='',pal=PAL.bone,slit=0;
+let cand='',ct=0,exc=0,ac=0,cur=mood(),held=9,lastG='N',blink=0,nb=2,look=[0,0],lt=[0,0],nl=1,gf=0,gfT='1',gfU=true,gT=0,hit=0,hv=0,stv=0,st=0,xp='',xt=0,xl=0,ng=40,ft=0,hd={x:80,y:55,r:0,z:1};
+const spr=(x,v,g,k,d,dt)=>{v+=((g-x)*k-v*d)*dt;return[x+v*dt,v]};
+const at=(x,y)=>{const a=cos(hd.r),b=sin(hd.r);x*=hd.z;y*=hd.z;return[hd.x+x*a-y*b,hd.y+x*b+y*a]},ap=p=>p.map(q=>at(q[0],q[1]));
+/* fire is a small heat simulation on the pixel grid */
+const mkF=()=>new Uint8Array(N_),f1=mkF(),f2=mkF();
+const burn=(b,cool,w)=>{for(let y=0;y<GH-1;y++)for(let x=0;x<GW;x++){const v=b[(y+1)*GW+x];if(!v){b[y*GW+x]=0;continue}const r=fl(Math.random()*3),q=cl(x+r-1+w,0,GW-1);b[y*GW+q]=max(0,v-fl(Math.random()*cool))}for(let x=0;x<GW;x++)b[N_-GW+x]=0};
+const heat=(b,x,y,w,v)=>{x=rd(x);y=rd(y);if(y<0||y>=GH)return;for(let i=max(0,x-w);i<=min(GW-1,x+w);i++)b[y*GW+i]=max(b[y*GW+i],v*(.7+Math.random()*.3))};
+const showF=b=>{for(let i=0;i<N_;i++){const v=b[i];if(v>4)F[i]=FP[v<9?0:v<15?1:v<21?2:v<27?3:v<33?4:5]}};
+
+function iron(p,lift=0){scan(p,(x,y)=>{const u=(x-hd.x)/46,v=(y-hd.y)/40,l=2.2-v*1.25-u*.55+lift+(bay(x,y)-.5)*.95;F[y*GW+x]=IRON[cl(rd(l),0,4)];M[y*GW+x]=9})}
+const rim=()=>{for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){const i=y*GW+x;if(M[i])continue;if((x&&M[i-1])||(x<GW-1&&M[i+1])||(y&&M[i-GW])||(y<GH-1&&M[i+GW]))F[i]=DARK}M.fill(0)};
+let FL=0;
+function helmet(j){FL=fr();const st_=[['#ff5a3c','#c4202a'],['#ffa02e','#cf4a1c'],['#ffffff','#b59a80'],['#ffd23c','#d07a18'],['#fffbd0','#ffd23c']][FL].map(K);
+ for(const s of[-1,1]){iron(ap([[s*43,-3],[s*51,-6],[s*49,24],[s*41,24]]),.4);rim();for(const y of[2,10,18]){const a=at(s*42,y),b=at(s*51,y-1);ln(...a,...b,(x,Y)=>px(x,Y,DARK))}const[tx,ty]=at(s*47,-6);rc(tx-3,ty-1,7,2,DARK)}
+ for(const[x,h]of[[-24,7],[-12,9],[0,11],[12,9],[24,7]]){iron(ap([[x-4,-27],[x+x*.12,-30-h-(FL>3?4:0)],[x+4,-27]]),1.6);if(FL>1){const G=(FL>2?PAL.gold:PAL.bone);pol(ap([[x-3,-28],[x+x*.12,-29-h-(FL>3?4:0)],[x+3,-28]]),(i,j)=>{F[j*GW+i]=G[i<at(x,-30)[0]?0:1]})}}rim();
+ iron(ap([[0,-32],[20,-31],[35,-24],[43,-10],[44,8],[39,22],[29,33+j],[13,38+j],[-13,38+j],[-29,33+j],[-39,22],[-44,8],[-43,-10],[-35,-24],[-20,-31]]));rim();
+ /* racing stripe, dark face opening, rivets, scratches */
+ pol(ap([[-5,-32],[5,-32],[4,-21],[-4,-21]]),(x,y)=>{F[y*GW+x]=st_[y<hd.y-28*hd.z?0:1]});
+ pol(ap([[-31,-20],[31,-20],[38,-10],[38,7],[33,20],[25,29+j],[11,34+j],[-11,34+j],[-25,29+j],[-33,20],[-38,7],[-38,-10]]),DARK);
+ pol(ap([[-30,-19],[30,-19],[37,-9],[37,7],[32,19],[24,28+j],[11,33+j],[-11,33+j],[-24,28+j],[-32,19],[-37,7],[-37,-9]]),(x,y)=>{F[y*GW+x]=y&1?K('#0d0c16'):K('#12111d')});
+ for(const[x,y]of[[-24,-25],[24,-25],[-40,0],[40,0],[-36,20],[36,20],[-19,34+j],[19,34+j]]){const p=at(x,y);px(...p,FL>3?PAL.gold[1]:IRON[4]);px(p[0],p[1]+1,IRON[0])}
+ for(const[a,b,c_,d]of[[-32,-22,-27,-27],[14,-28,19,-25],[-41,9,-39,15]])ln(...at(a,b),...at(c_,d),(x,y)=>px(x,y,IRON[0]))}
+
+const eyeK=s=>kind==='wink'?(s<0?'eye':'happy'):kind==='patch'?(s<0?'eye':'none'):kind;
+function eye(s,o){const kind=eyeK(s),w=X.ew,x=s*18+look[0]*3,y=-5+look[1]*1.6,[qx,qy]=at(x,y).map(rd),z=hd.z,o1=s>0?o*X.wk:o,L=p=>ap(p.map(q=>[x+s*q[0],y+q[1]]));let h=X.eh*o1;const a=X.sl;
+ if(kind!=='eye'&&kind!=='blank'){const sq=max(.12,o1),r=9*z;
+  if(kind==='shut')for(let i=-9;i<=9;i++)ml(qx+i,qy+2+3*(1-(i/9)**2),qx+i,qy+2+3*(1-(i/9)**2),2,1);
+  else if(kind==='happy')for(let i=-11;i<=11;i++){const v=qy+4-9*sq*(1-(i/11)**2);ml(qx+i,v,qx+i,v,4,1)}
+  else if(kind==='up'||kind==='down'){const d=kind==='up'?-1:1,b=rd(sin(T*9)*1.4)*d;for(const k of[-4,4]){ml(qx-9,qy+k+b-d*4,qx,qy+k+b+d*4,3,1);ml(qx+9,qy+k+b-d*4,qx,qy+k+b+d*4,3,1)}}
+  else if(kind==='cross'){ml(qx-7,qy-7*sq,qx+7,qy+7*sq,4,1);ml(qx+7,qy-7*sq,qx-7,qy+7*sq,4,1)}
+  else if(kind==='star'){const p=[],t=still?0:sin(T*4)*.25;for(let i=0;i<10;i++){const q=i/10*TAU-PI/2+t,R=i%2?5:12+sin(T*8);p.push([qx+cos(q)*R,qy+sin(q)*R*sq])}mp(p,1)}
+  else if(kind==='heart'){const b=1+(still?0:max(0,sin(T*7))*.18);md(qx-4.5*b,qy-3,5.6*b,1);md(qx+5.5*b,qy-3,5.6*b,1);mp([[qx-9.6*b,qy-.5],[qx+10.6*b,qy-.5],[qx+.5,qy+10*b]],1);ml(qx-6,qy-5,qx-5,qy-6,2,4)}
+  else if(kind==='bheart'){md(qx-4.5,qy-3,5.6,1);md(qx+5.5,qy-3,5.6,1);mp([[qx-9.6,qy-.5],[qx+10.6,qy-.5],[qx+.5,qy+10]],1);let a=qx+1,b=qy-8;for(const[u,v]of[[-2,5],[3,4],[-3,5],[1,6]]){ml(a,b,a+u,b+v,2,3);a+=u;b+=v}}
+  else if(kind==='moon'){md(qx,qy,10,1);md(qx+5,qy-3,8.6,0)}
+  else if(kind==='aim'){md(qx+.5,qy+.5,10,1,7.6);for(const[c_,d]of[[1,0],[-1,0],[0,1],[0,-1]])ml(qx+c_*6,qy+d*6,qx+c_*12,qy+d*12,2,1);md(qx+.5,qy+.5,2.5,1)}
+  else if(kind==='spiral')for(let i=0;i<70;i++){const q=i*.2+T*6*s,R=i*.155;ml(qx+cos(q)*R,qy+sin(q)*R*sq,qx+cos(q)*R,qy+sin(q)*R*sq,2,1)}
+  else if(kind==='none')return;
+  else if(kind==='gear'){const t=T*2.4*s;for(let i=0;i<8;i++){const q=i/8*TAU+t;ml(qx+cos(q)*6,qy+sin(q)*6,qx+cos(q)*10,qy+sin(q)*10,4,1)}md(qx+.5,qy+.5,8.4,1);md(qx+.5,qy+.5,3.4,3)}
+  else if(kind==='bolt'){const v=sin(T*20)>.7?1:0;mp([[qx+4,qy-12],[qx-8,qy+2+v],[qx-1,qy+2+v],[qx-5,qy+13],[qx+9,qy-3-v],[qx+2,qy-3-v],[qx+9,qy-12]],1)}
+  else if(kind==='rings'){const f=(T*7)%5;for(let R=f;R<12;R+=5)md(qx+.5,qy+.5,R+1.2,1,max(0,R-1.2))}
+  else if(kind==='drop'){md(qx+.5,qy+3,6.6,1);mp([[qx-5.6,qy+1],[qx+6.6,qy+1],[qx+.5,qy-12]],1);ml(qx-3,qy+3,qx-2,qy+6,2,4)}
+  else if(kind==='ask'){glyph('?',qx-7,qy-10+(sin(T*4+s)>0?1:0),3,0,1)}
+  else if(kind==='clock'){md(qx+.5,qy+.5,11,1,9);const a=T*1.6,b=a/6;ml(qx,qy,qx+cos(a)*7.5,qy+sin(a)*7.5,2,1);ml(qx,qy,qx+cos(b)*4.5,qy+sin(b)*4.5,2,1)}
+  else if(kind==='gauge'){for(let i=0;i<=24;i++){const a=PI+i/24*PI;ml(qx+cos(a)*10,qy+4+sin(a)*10,qx+cos(a)*10,qy+4+sin(a)*10,2,1)}const a=PI*1.06+abs(sin(T*1.3))*.3;ml(qx,qy+4,qx+cos(a)*8,qy+4+sin(a)*8,2,1);md(qx+.5,qy+4.5,2.4,1)}
+  else if(kind==='flame'){const w=i=>sin(T*13+i*2+s)*1.6;mp([[qx-8,qy+4],[qx-7+w(0),qy-6],[qx-3,qy-1],[qx+w(1),qy-13],[qx+4,qy-2],[qx+7+w(2),qy-8],[qx+9,qy+4],[qx+5,qy+9],[qx-4,qy+9]],1);mp([[qx-3,qy+5],[qx+.5+w(3)*.5,qy-2],[qx+4,qy+5],[qx+.5,qy+8]],4)}
+  else if(kind==='squint'){ml(qx-s*8,qy-7*sq,qx+s*6,qy,4,1);ml(qx-s*8,qy+7*sq,qx+s*6,qy,4,1)}
+  else if(kind==='tv'){for(let j=-9;j<=9;j++)for(let i=-12;i<=12;i++)if(hs(i*7+j*31+fl(T*16)*13+s)>.45)mk(qx+i,qy+j,1)}
+  else if(kind==='scan'){if(s<0){const c0=rd(hd.x),k0=sin(T*3.4)*22;for(let j=-4;j<=4;j++)for(let i=-31;i<=31;i++){const d=abs(i-k0);if(abs(j)<4&&(d<7||d<16&&bay(i+64,j+8)<.75-(d-7)*.07))mk(c0+i,qy+j,1)}}}
+  else if(kind==='pop'){const R=11+(still?0:sin(T*22)*.7);md(qx+.5,qy+.5,R,1);md(qx+.5+look[0],qy+.5,3,3)}
+  else if(kind==='skull'){md(qx+.5,qy-1,9,1);rc(0,0,0,0,0);for(let j=6;j<12;j++)for(let i=-5;i<=5;i++)mk(qx+i,qy+j,j>7&&i%3===0?0:1);for(const e of[-1,1])md(qx+.5+e*4,qy,2.8,3);mk(qx,qy+4,3);mk(qx+1,qy+4,3)}}
+ else if(h<3.5)mp(L([[-w/2,1],[w/2-1,-1],[w/2-2,2],[-w/2+2,4]]),1);
+ else{const ti=-h/2+max(0,a)*h*.8,to=-h/2+max(0,-a)*h*.8-max(0,a)*2,b=h/2,lo=X.lo*h;mp(L([[-w/2,ti],[w/2-2,to],[w/2,to+2],[w/2-1,b-4-lo*.5],[w/2-4,b-lo],[0,b-lo*1.5],[-w/2+5,b-lo],[-w/2+1,b-3-lo*.5]]),1);
+  if(kind==='eye'){const lx=x+look[0]*4+s*-1.5,ly=y+h*.13+look[1]*2;const p=at(lx,ly).map(rd);
+   if(slit){const r=max(2,h*.36);for(let j=-fl(r);j<=r;j++){const q=abs(j)<r*.55?1:0;for(let i=-q;i<=q;i++)if(M[(p[1]+j)*GW+p[0]+i]===1)mk(p[0]+i,p[1]+j,3)}}
+   else{const r=min(4.4*X.pu,h*.42);for(let j=-5;j<=5;j++)for(let i=-5;i<=5;i++)if(i*i+j*j<=r*r+.5&&M[(p[1]+j)*GW+p[0]+i]===1)mk(p[0]+i,p[1]+j,3);if(h>8){mk(p[0]-2,p[1]-2,4);mk(p[0]-1,p[1]-2,4)}}}
+  /* battle scar over one eye */if(s>0){const p=at(x+7,y-9),q=at(x+3,y+10);ln(...p,...q,(i,j)=>{if(M[j*GW+i]===1)mk(i,j,0)})}}
+}
+function brow(s,o){if(X.vis>.5)return;const w=X.ew,x=s*18+look[0]*3,big=/eye|blank/.test(kind),h=big?max(3,X.eh*(.5+.5*o)):19,a=X.sl,ti=-5-h/2+max(0,a)*h*.8-X.by-(s>0?X.b2:0)-2+look[1],to=-5-h/2+max(0,-a)*h*.8-max(0,a)*2-X.by-(s>0?X.b2:0)-2+look[1];
+ iron(ap([[x-s*(w/2+2),ti],[x+s*(w/2+1),to],[x+s*(w/2+3),to-3],[x+s*w*.1,(ti+to)/2-6],[x-s*(w/2+1),ti-6]]),1.5);rim()}
+
+function mouth(){const w=X.mw,h=X.mo,cy=19,yu=u=>X.mc*(1-u*u)-X.mc*.6-h*.25*(1-u*u)+u*X.ma,yl=u=>yu(u)+h*Math.sqrt(max(0,1-u**4)),L=(x,y)=>at(x+look[0]*2,cy+y+look[1]),n=40;
+ if(mt==='o'){const[x,y]=L(0,1);md(x,y,7+(still?0:sin(T*22)*.6),1);md(x,y,4.4,2);return}
+ if(mt==='wave'||mt==='line'||h<3){for(let i=0;i<=n;i++){const u=i/n*2-1,[x,y]=L(u*w,mt==='wave'?sin(u*8+T*6)*2.4:yu(u));ml(x,y,x,y,3,1)}if(mt!=='line'&&mt!=='wave'&&X.mc>1)for(const s of[-1,1]){const u=s*.55,p=yu(u);mp([L(u*w-3.2,p),L(u*w+3.2,p),L(u*w,p+7)],1)}return}
+ const O=[],I=[],J=[],k=min(8,h-2),Q=max(4,rd(w/3.1)),tr=u=>abs((((u+1)*Q/2)%1)*2-1);
+ for(let i=0;i<=n;i++){const u=i/n*2-1;O.push(L(u*(w+2),yu(u)-1.6))}for(let i=n;i>=0;i--){const u=i/n*2-1;O.push(L(u*(w+2),yl(u)+1.6))}mp(O,1);
+ for(let i=0;i<=n*3;i++){const u=i/n/1.5-1,q=k*Math.sqrt(max(0,1-u**4)),t=tr(u);I.push(L(u*w,yu(u)+q*t));J.unshift(L(u*w,max(yu(u)+q*t+1.2,yl(u)-q*(1-t))))}mp([...I,...J],2)}
+
+const smoke=[],ENG=['....#####....','......#......','...#######...','.##########.#','#############','#.###########','#.###########','..#########.#','...#######...'];
+/* ---------- 5 x 7 pixel font, one byte per column ---------- */
+const FT={};'!00005F0000|\'0008070300|*2A1C7F1C2A|%2313086462|+08083E0808|,0080703000|-0808080808|.0000606000|/2010080402|03E5149453E|100427F4000|27249494946|32141494D33|41814127F10|52745454539|63C4A494931|74121110907|83649494936|9464949291E|:0000140000|?0201590906|A7C1211127C|B7F49494936|C3E41414122|D7F4141413E|E7F49494941|F7F09090901|G3E41415173|H7F0808087F|I00417F4100|J2040413F01|K7F08142241|L7F40404040|M7F021C027F|N7F0408107F|O3E4141413E|P7F09090906|Q3E4151215E|R7F09192946|S2649494932|T03017F0103|U3F4040403F|V1F2040201F|W3F4038403F|X6314081463|Y0304780403|Z6159494D43|a2054547840|b7F28444438|c3844444428|d384444287F|e3854545418|f00087E0902|g18A4A49C78|h7F08040478|i00447D4000|j2040403D00|k7F10284400|l00417F4000|m7C04780478|n7C08040478|o3844444438|pFC18242418|q18242418FC|r7C08040408|s4854545424|t04043F4424|u3C4040207C|v1C2040201C|w3C4030403C|x4428102844|y4C9090907C|z4464544C44|°0609090600'.split('|').forEach(q=>{const b=[];for(let i=1;i<11;i+=2)b.push(parseInt(q.slice(i,i+2),16));while(b.length&&!b[0])b.shift();while(b.length&&!b[b.length-1])b.pop();FT[q[0]]=b});FT[' ']=[0,0,0];
+const tw=(t,z=1)=>{let w=0;for(const q of t)w+=((FT[q]||FT['?']).length+1)*z;return w-z};
+const text=(t,x,y,k,z=1)=>{x=rd(x);y=rd(y);for(const q of t){const b=FT[q]||FT['?'];b.forEach((v,i)=>{for(let j=0;j<8;j++)if(v>>j&1)for(let a=0;a<z;a++)for(let c_=0;c_<z;c_++){const X0=x+i*z+a,Y0=y+j*z+c_;if(X0>=0&&X0<GW&&Y0>=0&&Y0<FH)F[Y0*GW+X0]=k}});x+=(b.length+1)*z}};
+
+/* ---------- what he says: one random line when his face changes ---------- */
+const SAY={off:['Good night, driver.','Engine off. Dreaming of war.'],idle:['Waiting for war.','Ready when you are.','The road is calling.','Ignition is on. So am I.'],cold:['Brrr! Warm me up first.','Cold oil. Go easy.','No racing yet!'],
+ gas:['Let me loose!','Hear that engine?','Louder!'],trot:['Here we go.','Rolling out.','Eyes on the road.'],run:['Smooth. I like it.','Nice cruise, driver.','This is the life.'],fast:['FULL ATTACK!','Too fast? Watch the limit!','The wind fears us!'],
+ red:['REDLINE! Shift now!','My pistons are screaming!'],up:['Shift up!','Next gear, now!'],down:['Shift down!','Wrong gear, driver.'],rev:['Going back? Check behind.','Beep. Beep. Beep.'],
+ hot:['TOO HOT! Stop safely!','Coolant is boiling! Stop!'],fault:['Something is broken. Scan me!','Check engine. Get the wrench.'],drift:['Sideways!','Hold on!','Smoke them!'],brake:['WHOA!','Brakes! BRAKES!','My face hit the glass!'],
+ Grin:['Hehehe...','I have an idea.'],Smirk:['Too easy.','You call that traffic?'],Laugh:['HA HA HA!','Did you see their faces?'],'War cry':['WAAAAR!','CHAAARGE!'],Rage:['WHO CUT US OFF?!','I am NOT angry!'],Growl:['Grrrr...','Move it, slowpoke.'],Sneaky:['Nobody saw us.','Shhh...'],Suspicious:['That car is following us.','Hmm. What is that noise?'],
+ Shocked:['WHAT?!','Did you see that?!'],Dizzy:['Too many roundabouts...','The road is spinning.'],Victory:['WE WIN!','Champions!'],'Target locked':['Target locked.','Parking spot found.'],'Love this car':['I love this car.','Best engine ever.'],Broken:['System down.','Tell my pistons I tried.'],Bored:['Are we there yet?','Wake me at 4000 rpm.'],Disgusted:['Who washed me with THAT?','Ugh. Cheap fuel.'],
+ Crying:['Not another speed bump!','My poor suspension.'],Boss:['Deal with it.','I run this road.'],Possessed:['I AM THE ENGINE.','Feed me petrol.'],Reaper:['Your tires are next.','I see dead batteries.'],
+ Wink:['Trust me.','Our little secret.'],Maniac:['MORE! MORE! MORE!','I feel GREAT!'],'Evil plan':['I have a plan...','Step one: more boost.'],'Gear head':['Click. Click. Clunk.','I dream in gear ratios.'],Nitro:['NITRO!','Feel the lightning!'],Hypno:['You want a car wash...','Look into my eyes...'],Scanner:['Scanning the road...','All systems normal.'],Pirate:['Arrr! To the sea!','This lane is mine!'],
+ Whistle:['Just a normal car here.','I did nothing.'],Nervous:['Is that a speed camera?','That was very close.'],Sleepy:['Five more minutes...','Need a break, driver?'],Thirsty:['Fuel... I need fuel...','Is that a petrol station?'],Party:['PARTY TIME!','Turn the music up!'],Static:['Bzzt... signal lost...','Kzzzt!'],Confused:['Which way?','Map says: swim.'],Hunter:['I smell traffic.','Quiet... they are close.']};
+const more=(k,...a)=>{SAY[k]=(SAY[k]||[]).concat(a)};
+more('idle','I counted 14 pigeons.','Which way today?');more('run','Good road. Good company.','I could do this all day.','Left lane is for heroes. Not us.');more('trot','Slow and dangerous.','Mind the speed bumps.');more('cold','My oil is like honey.','Two minutes. Then we play.');more('fast','Eyes far ahead, driver!','I was built for this!');more('gas','Save it for the road!');more('hot','Pull over. Let me cool down.');
+more('Grin','They look scared.');more('Smirk','I saw that parking. Not bad.');more('Laugh','He bought the slow one!');more('Growl','That horn was at US?');more('Sneaky','Act normal. Camera ahead?');more('Suspicious','Who touched my seat?','Did you hear a squeak?');more('Victory','Green light! We rule!');more('Target locked','Coffee shop spotted.');more('Love this car','You washed me. I noticed.');more('Bored','Tell me a story.');more('Disgusted','A bird. On MY hood.');more('Boss','Traffic parts for me.');more('Possessed','THE PISTONS WHISPER.');more('Reaper','Check your tire pressure.');more('Wink','Nobody needs to know.');more('Evil plan','First the highway. Then the world.');more('Gear head','Righty tighty...');more('Hypno','You will check the oil...');more('Scanner','No threats. Two goats.');more('Pirate','Treasure? Check under the seat.');more('Whistle','Fuel light? What fuel light?');more('Nervous','That truck is very big.');more('Party','I know only one song: VROOM.');more('Confused','Did we pass this tree before?');more('Hunter','Slow car ahead. Patience.');
+Object.assign(SAY,{crev:['I am still cold! Low RPM!','Cold oil! Do not rev me!'],Tired:['My eyes... your eyes... rest?','Yawn. Fresh air, please.'],Exhausted:['I need a long nap.','No more. Please.'],'Clock watcher':['Tick. Tock.','Time flies. We do not.'],Impatient:['Any day now...','GO! Green means GO!'],'Side eye':['Really?','I saw what you did.'],Headache:['My head gasket hurts.','Too much noise!'],Zen:['Ommm... vroom.','Peace. And low fuel use.'],Proud:['Look at us.','Workshop trained. Road tested.'],'Battle ready':['Helmet on. Let us go.','For glory!'],Guzzler:['Glug glug glug.','Another tank, please.'],Breathless:['Need... cool... air...'],Choking:['*cough* *cough*'],Lightheaded:['So... much... air...'],'Cold stare':['...','I am watching you.']});
+let tx=null,tbx=0,cool=0,talk='Sometimes',wild='Normal',deck=[],lastX='';const lastS={};
+try{const a=localStorage.getItem('face-talk'),b=localStorage.getItem('face-wild');if(/^(Off|Sometimes|Always)$/.test(a))talk=a;if(/^(Calm|Normal|Lively)$/.test(b))wild=b}catch{}
+const wait=()=>({Calm:150,Normal:45,Lively:12})[wild]*(1+Math.random());
+function say(k,p,force,list){if(talk==='Off'||!(list||SAY[k])||!force&&talk!=='Always'&&p<1&&(cool>0||Math.random()>p)){if(xp||force)tx=null;return}
+ const a=list||SAY[k];let i=fl(Math.random()*a.length);if(a.length>1&&i===lastS[k])i=(i+1)%a.length;lastS[k]=i;
+ const L=[''];const src=typeof a[i]==='function'?a[i]():a[i];for(const w of src.split(' ')){const q=L[L.length-1],n=q?q+' '+w:w;if(tw(n)>112)L.push(w);else L[L.length-1]=n}tx={t:L.join('\n'),L,n:still?999:0,age:0};cool=22}
+function textbox(dt){cool=max(0,cool-dt);if(tx){tx.age+=dt;tx.n=min(tx.t.length,tx.n+dt*22);if(tx.n>=tx.t.length&&(tx.hold=(tx.hold||0)+dt)>3.4){tx=null;if(seq.length)next_()}}
+ if(tx)textbox.L=tx.L;const L=textbox.L;if(tbx<.04||!L)return;const h=L.length*9+7,w=max(46,max(...L.map(t=>tw(t)))+15),x0=rd(80-w/2),y0=rd(BOT+1-(h+1)*tbx),bo=K('#f0e6cc'),ink=K('#0d0b16');
+ rc(x0+1,y0-1,w-2,h+2,DARK);rc(x0-1,y0+1,w+2,h-2,DARK);rc(x0,y0,w,h,bo);rc(x0+1,y0+h-2,w-2,2,PAL.bone[2]);for(const[a,b]of[[0,0],[w-1,0],[0,h-1],[w-1,h-1]])px(x0+a,y0+b,DARK);
+ for(let i=0;i<4;i++){rc(78+i-1,y0-4+i+0,9-i*2>0?2:2,1,DARK)}pol([[77,y0+1],[84,y0+1],[80,y0-4]],bo);
+ let n=tx?fl(tx.n):999;L.forEach((t,i)=>{text(t.slice(0,max(0,n)),x0+7,y0+4+i*9,ink);n-=t.length+1});if(tx&&tx.n>=tx.t.length&&T*2.5%1<.5)rc(x0+w-6,y0+h-6,3,3,PAL.red[1])}
+const RING=[],OUT=[];for(let y=0;y<160;y++)for(let x=0;x<160;x++){const X0=x-79.5,Y0=y-79.5,R=Math.hypot(X0,Y0),i=y*160+x;if(R>80)OUT.push(i);else if(R>75.6){let a=Math.atan2(Y0,X0)*180/PI;a=(a-135+720)%360;if(a<=270){const s=a/270*54;RING.push([i,s%1<.22?-1:fl(s)])}else RING.push([i,-1])}}
+function strip(){/* round data area: gauge on the edge, speed, one changing value */
+ const bk=K('#0b0a12'),w=K('#ffffff'),g=K('#8d8ba0'),hot_=D.temp>=110,bad=PAL.red[1];for(let i=128*GW;i<N_;i++)F[i]=bk;for(let x=0;x<GW;x++)F[127*GW+x]=DARK;
+ const f=HASR?D.rpm/7000:D.speed/160,n=rd(cl(f,0,1)*54),y1=HASR?35:37,r1=HASR?46:42;for(const[i,s]of RING)F[i]=s<0?DARK:s<n?(s>=r1?bad:s>=y1?PAL.gold[1]:PAL.toxic[1]):s>=r1?K('#4a1220'):K('#22202e');
+ const v=''+rd(D.speed),u='km/h',W0=tw(v,2)+4+tw(u),x0=rd(80-W0/2);if(running){text(v,x0,130,w,2);text(u,x0+tw(v,2)+4,137,g)}else{const N0=NAME.toUpperCase();text(N0,rd(80-tw(N0,2)/2),132,PAL.red[1],2)}
+ const mx=(rd(S.mix)>0?'+':'')+rd(S.mix)+'%',sl=[];if(HASR)sl.push(['Eng '+rd(D.temp)+'°C',hot_?bad:D.temp<50?PAL.ice[1]:w,hot_],['Air '+rd(S.iat)+'°C',S.iat>=60?bad:w,S.iat>=60],['Mix '+mx,abs(S.mix)>12?bad:w,t.mix>4]);if(HASF)sl.push([S.speed>5?l100().toFixed(1)+' L':S.lh.toFixed(1)+' L/h',l100()>17?PAL.gold[1]:w,0]);
+ if(!HASR){sl.push([t.km<10?t.km.toFixed(1)+' km':rd(t.km)+' km',w,0],[hm(t.drive),w,0]);if(alt!=null)sl.push([rd(alt)+' m',w,0])}
+ const al=sl.filter(q=>q[2]),z=al.length?al[fl(T/2)%al.length]:sl[fl(T/6)%sl.length];if(S.rpm>=300&&(!z[2]||T*3%1<.65))text(z[0],rd(80-tw(z[0])/2),147,z[1]);
+ for(const i of OUT)F[i]=0xff000000}
+/* ---------- gear faces: [calm, fast], chosen by road speed ---------- */
+const GSP={u1:15,u2:35,u3:62,u4:90,u5:112,u6:125,d5:105,d4:85,d3:65,d2:48,d1:30};
+const GF={
+ u1:[{c:'bone',eh:13,mt:'fang',mc:6,mw:18,ma:-3},{c:'amber',slit:1,eh:18,mo:9,mc:9,mw:25,exh:1}],
+ u2:[{c:'bone',eh:15,b2:4,mt:'fang',mc:9,mw:22},{c:'amber',eh:19,sl:.55,mo:12,mc:10,mw:27,ma:-3,exh:1.1}],
+ u3:[{c:'gold',eh:11,lo:.2,mo:6,mc:10,mw:23},{c:'amber',slit:1,ew:28,eh:20,sl:.6,mo:15,mc:11,mw:29,rol:.07,exh:1.2}],
+ u4:[{c:'gold',k:'happy',mo:7,mc:10,mw:22,by:2},{c:'red',slit:1,eh:18,sl:.65,mo:13,mc:12,mw:31,eyef:.5,exh:1.2}],
+ u5:[{c:'toxic',eh:12,sl:.3,mt:'fang',mc:11,mw:25,ma:3},{c:'red',k:'flame',mo:17,mc:11,mw:30,sl:.5,exh:1.2}],
+ u6:[{c:'gold',k:'shut',mt:'fang',mc:10,mw:22,sl:.1,by:1},{c:'ice',k:'bolt',mo:20,mc:11,mw:30,sl:.5,exh:1.3,fire:.3}],
+ d5:[{c:'bone',eh:11,sl:.3,mt:'line',mc:2,mw:15,rol:-.04},{c:'amber',eh:15,sl:.6,mo:8,mc:4,mw:26,ma:4}],
+ d4:[{c:'bone',eh:13,sl:.15,lo:.2,mt:'line',mc:-3,mw:16},{c:'amber',slit:1,eh:14,sl:.75,mo:9,mc:-3,mw:27}],
+ d3:[{c:'ice',eh:12,sl:.1,mt:'fang',mc:4,mw:16,ma:4},{c:'red',eh:14,sl:.7,lo:.15,mo:11,mc:-4,mw:28,exh:1}],
+ d2:[{c:'ice',eh:10,sl:0,by:2,mt:'line',mc:-2,mw:12},{c:'red',k:'squint',mo:10,mc:-2,mw:27,sl:.6,exh:1.1}],
+ d1:[{c:'ash',eh:9,sl:-.05,mt:'line',mc:-2,mw:10},{c:'bone',eh:21,sl:-.2,pu:.5,by:6,mo:9,mc:-3,mw:22}]};
+const GSAY={
+ u1:[['Here we go.','Off we roll.','Gently now.'],['LAUNCH!','Go go go!']],u2:[['Second. Nice and easy.','Good shift.'],['Second! More!','Bang! Next!']],u3:[['Third. Feels good.','Smooth hands, driver.'],['Third! Hold on!','Now it gets fun!']],
+ u4:[['Fourth. City king.','That was like butter.'],['Fourth! I am on fire!','They cannot keep up!']],u5:[['Fifth. Save some fuel.','Quiet and quick.'],['Fifth! Hear me roar!','The road is ours!']],u6:[['Top gear. Relax now.','Sixth. Cruise time.'],['Top gear! Nothing left!','Sixth! Easy, watch the limit.']],
+ d5:[['Back to fifth.','A little slower. Fine.'],['Fifth again! Overtaking?','Strong pull. I like it.']],d4:[['Fourth. What do you see?','Slowing down...'],['Down to fourth! Attack!','Engine brake! Grrr!']],d3:[['Third. Corner coming?','Easy does it.'],['Third! That was brave!','My gears felt that!']],
+ d2:[['Second. Traffic?','Slow zone.'],['Second?! At this speed?!','Ouch! Be kind to me!']],d1:[['First. Crawling.','So... slow...'],['FIRST?! Too fast for that!','My poor gearbox!']]};
+const FACE={...X_};for(const k in GF)GF[k].forEach((f,i)=>{FACE[k+i]=f;SAY[k+i]=GSAY[k][i]});
+
+/* ---------- his memory of the trip ---------- */
+const NEW=()=>({trip:0,drive:0,idle:0,offT:0,km:0,fuel:0,waste:0,steady:0,smooth:0,eco:0,thirst:0,air:0,mix:0,warm:0,crev:0,hb:[],stops:[],red:0,mood:.2,race:0,fastT:-99,brT:-99,show:0,high:0,slow:0,shifts:[],hbNew:0,hbAll:0,wasteAll:0,fkm:0,betDone:0,saved:null});
+let t=NEW(),clock=0,warp=1,quiet=6,wasOn=false,wasMov=false,hbOn=false,redOn=false,jump=0,nk=0;const fired={};
+const forget=p=>{for(const k in fired)if(k.startsWith(p))delete fired[k]};
+const hm=s=>{const m=fl(s/60);return m<60?m+' min':fl(m/60)+'h '+m%60+'m'},l100=()=>S.speed>5?S.lh/S.speed*100:0,avg=()=>t.fkm>2?t.fuel/t.fkm*100:0;
+/* Simulated values for what the car would send */
+function carModel(dt){if(!demo)return;const v=S.speed,a=mode?max(0,ac):0;if(!S.mf)S.lh=S.rpm<300?0:v<2?.8+max(0,S.rpm-800)/1000*1.3:.8+v*.032+v*v/2300+a*v*.022+max(0,S.rpm-3000)/1000*3;else S.lh=S.l100*max(v,8)/100;
+ if(!S.mm){const g=S.rpm<300?0:ac>5?-7:ac<-6?9:sin(T*.7)*2;S.mix=still?0:mix(S.mix,g,1-exp(-dt*2))}}
+/* Rules, most important first. gap = seconds before he may repeat it. once = one time per trip or per stop */
+const hard=()=>t.hb.length,R_=[
+ {id:'mixL',u:1,gap:300,if:()=>t.mix>8&&S.mix>0,face:['Lightheaded'],say:['Too much air in the mix. Check me.','Lean mix. Maybe an air leak?']},
+ {id:'mixR',u:1,gap:300,if:()=>t.mix>8&&S.mix<0,face:['Choking'],say:['Too much fuel! *cough*','Rich mix. I taste raw petrol.']},
+ {id:'air',u:1,gap:420,if:()=>t.air>6,face:['Breathless'],say:[()=>`Intake air ${rd(S.iat)}°C! I cannot breathe!`,'Hot air, less power. Go easy.']},
+ {id:'drive4',once:1,if:()=>t.drive>14400&&S.speed>10,face:['Exhausted'],say:['4 hours! Please stop and rest.']},
+ {id:'drive3',once:1,if:()=>t.drive>10800&&t.drive<14400&&S.speed>10,face:['Tired'],say:['3 hours. We both need a break.']},
+ {id:'drive2',once:1,if:()=>t.drive>7200&&t.drive<10800&&S.speed>10,face:['Clock watcher'],say:['2 hours of driving. Coffee stop?']},
+ {id:'drive1',once:1,if:()=>t.drive>3600&&t.drive<7200&&S.speed>10,face:['Proud'],say:[()=>`One hour together. ${rd(t.km)} km done.`,'One hour. Still strong!']},
+ {id:'rest',gap:1500,if:()=>t.drive>14700&&S.speed>10,face:['Tired','Exhausted','Sleepy'],say:['Tired drivers crash. Find a stop.','Next petrol station. Please.']},
+ {id:'idle20',once:1,if:()=>t.idle>1200,face:['Broken','Exhausted'],say:['20 minutes. I live here now.']},
+ {id:'idle10',once:1,if:()=>t.idle>600&&t.idle<1200,face:['Impatient','Rage'],say:[()=>`10 min idle. ${t.waste.toFixed(1)} L burned for nothing!`]},
+ {id:'idle5',once:1,if:()=>t.idle>300&&t.idle<600,face:['Sleepy','Clock watcher'],say:['5 minutes. Turn me off, save fuel.','Did you forget me?']},
+ {id:'idle2',once:1,if:()=>t.idle>120&&t.idle<300,face:['Bored','Side eye','Whistle'],say:['So... are we going?','Nice parking. Now drive.','Shopping again?']},
+ {id:'jam',gap:900,if:()=>t.stops.length>=4,face:['Headache','Impatient','Rage'],say:['Traffic. My natural enemy.','Stop. Go. Stop. Go. ARGH!','I had more fun at the workshop.']},
+ {id:'hard',gap:600,if:()=>hard()>=3,face:['Nervous','Headache'],say:['3 hard brakes. Leave more space!','My brake pads are crying.']},
+ {id:'warm',once:1,if:()=>t.warm&&S.temp>=75,face:['Battle ready'],say:['Warm and ready. Now we play.','Oil is hot. Unleash me!']},
+ {id:'thirst',gap:900,if:()=>t.thirst>8,face:['Thirsty','Guzzler'],say:[()=>`${rd(l100())} L/100! I drink like a camel.`,'Easy foot, or empty wallet.']},
+ {id:'eco',gap:1200,if:()=>t.eco>300,face:['Zen'],say:[()=>`Only ${l100().toFixed(1)} L/100. Master driver!`,'We drive on air. Beautiful.']},
+ {id:'smooth',gap:1800,if:()=>t.smooth>900,face:['Proud','Boss'],say:['15 min without a hard brake. Respect.','You drive like a pro.']},
+ {id:'steady',gap:1500,if:()=>t.steady>600,face:['Zen','Side eye','Whistle'],say:['Long straight road... Stay awake!','Same speed for 10 min. Talk to me.']},
+ {id:'km100',gap:1e9,if:()=>t.km>=100,face:['Victory'],say:['100 km! What a team.']}];
+function fire(r){fired[r.id]=clock;quiet=14;const f=r.face[fl(Math.random()*r.face.length)];show(f,r.u?9:8,2,r.say)}
+function think(dt){const d=dt*warp,on=S.rpm>300,mov=S.speed>3;clock+=d;quiet=max(0,quiet-dt);jump=max(0,jump-dt);if(jump>0)ac=0;
+ if(on){if(!wasOn){greet();t.offT=0;quiet=6}
+  t.trip+=d;t.drive+=d;const f=S.lh*d/3600;t.km+=S.speed*d/3600;t.fuel+=f;if(HASF)t.fkm+=S.speed*d/3600;
+  if(mov){t.idle=0;if(!wasMov){forget('idle');t.waste=0}}else{t.idle+=d;t.waste+=f;t.wasteAll+=f;if(wasMov)t.stops.push(clock)}
+  t.stops=t.stops.filter(q=>clock-q<600);t.hb=t.hb.filter(q=>clock-q<420);
+  t.steady=S.speed>70&&abs(ac)<2.5?t.steady+d:0;t.smooth=mov?t.smooth+d:t.smooth;t.eco=S.speed>50&&l100()<6.6?t.eco+d:0;t.thirst=S.speed>15&&l100()>17&&abs(ac)<6?t.thirst+dt:0;t.air=S.iat>=60?t.air+dt:0;t.mix=S.temp>=60&&abs(S.mix)>12?t.mix+dt:0;t.crev=S.temp<60&&S.rpm>=3000?t.crev+dt:0;if(S.temp<55)t.warm=1;
+  const b=ac<-HB;if(b&&!hbOn){t.hb.push(clock);t.hbAll++;t.hbNew=6;t.smooth=0;t.mood-=.35}hbOn=b;
+  watch(dt,d);betTick(d,dt);
+  t.mood=cl(t.mood+dt*(mov?.004:-.003)*(warp>1?5:1)-(t.stops.length>3?dt*.01:0),-1,1);
+ }else{if(wasOn&&t.trip>60)endTrip();t.offT+=d}
+ wasOn=on;wasMov=mov;
+ nk-=dt;if(nk<0&&on&&!still){nk=.25;if(cur[2]&&cur[0]!=='fault')return;for(const r of R_){if(r.once?r.id in fired:clock-(fired[r.id]??-1e9)<r.gap)continue;if((quiet>0||src_!==1&&(tx||xp))&&!(r.u&&quiet<6))continue;if(r.if()){fire(r);break}}}}
+/* ---------- humour: jokes in two parts, and mocking based on what really happened ---------- */
+const JOKES=[['Why did the car sleep all day?','It was exhausted!'],['I told my brakes a joke...','They did not stop laughing.'],['Why was the tire so sad?','Too much pressure at work.'],['What do cars eat for breakfast?','Traffic jam.'],['My spare tire has no friends.','He only comes when things go flat.'],['Why did the old battery retire?','No energy for this job.'],['I wanted to be a race car.','Then I got my driver.'],['Knock, knock...','That is not a joke. Check the engine!'],['How does a mechanic say sorry?','He brakes the ice.'],['Why do spark plugs never lie?','They would get too sparky.'],['The radiator told me a secret.','I kept my cool.'],['What is the slowest gear?','Your morning gear.'],['I had a dream about a car wash.','I woke up clean.'],['Why did the piston quit?','Too many ups and downs.'],['The oil filter is my best friend.','He takes all my dirt.'],['A camel and a car had a race.','The camel used less fuel.']];
+const OTHERS=['Indicators, my friend. They are free!','He bought the car. Not the skill.','Is he parking or giving birth?','That one learned driving on a donkey.','Two lanes, and he picked both.','Look at him. Brave and wrong.','He brakes for clouds.','High beams? I also have a sun, thanks.','His bumper is held by hope.','He is texting. I can smell it.','Fast to the red light. Genius.','Roundabout? He calls it a mystery.','Nice spoiler. It spoiled the car.','My grandmother is a tractor. She is faster.'];
+const DRIVER=['Nice driving. Who is teaching you?','I have seen better turns in a spoon.','You drive. I pray.','I would drive myself, but no hands.','You check your phone more than my oil.','My seat remembers thinner days.','You sing. I suffer.','GPS said left. You said adventure.','Admit it. You are lost.','I am a war machine. You buy bread with me.'];
+const SAVAGE=['Even my airbag is nervous.','I have a horn AND an opinion. Both loud.','If I had legs, I would walk home.','Your license was a gift, right?','I asked for a pilot. I got a passenger.','My crash sensor knows you by name.'];
+Object.assign(SAY,{Respect:['Not bad. For a human.','I trust you. A little.'],'War paint':['Today we ride with honor!','Paint on. Fear off.'],'Golden king':['Bow to the king of the road.','Gold looks good on me.'],'Blood oath':['Your road is my road.','Together to the last drop.'],Heartbroken:['She drove away with a Prius.','Love hurts. Rust hurts more.'],Moonlight:['Only us and the moon.','Night suits me.'],Philosopher:['If nobody honks, is it traffic?','We are all just passing through.'],'Eye roll':['Oh, please.','Sure. Very impressive.'],'Mocking laugh':['Hah! Look at that!','Oh, that is embarrassing.'],Clown:['The circus called. They miss you.','Honk honk.'],Unimpressed:['Wow. So fast. Such speed.','I expected more.'],Storyteller:['Listen to this one...','Gather around, pistons.']});
+let level='Brutal',seq=[];try{const v=localStorage.getItem('face-humour');if(/^(Polite|Cheeky|Brutal)$/.test(v))level=v}catch{}
+const bags=new Map(),from=a=>{let b=bags.get(a);if(!b||!b.length){b=a.map((_,i)=>i);for(let i=b.length;i-->1;){const j=fl(Math.random()*(i+1));[b[i],b[j]]=[b[j],b[i]]}bags.set(a,b)}return a[b.pop()]},any=(...a)=>a[fl(Math.random()*a.length)];
+function next_(){const q=seq.shift();show(q[0],8,2,[q[1]])}
+const joke=()=>{const[a,b]=from(JOKES);seq=[['Storyteller',a],[any('Laugh','Mocking laugh','Clown','Wink'),b]];next_()},mockO=()=>show(any('Mocking laugh','Side eye','Eye roll','Clown','Growl'),8,2,[from(OTHERS)]),mockD=()=>show(any('Unimpressed','Eye roll','Mocking laugh','Smirk'),8,2,[from(level==='Brutal'&&Math.random()<.55?SAVAGE:DRIVER)]);
+/* ---------- soul: clock, life and love jokes, memory between trips, friendship, bets, motion ---------- */
+let hourSet='Real';const HRS={Morning:7,Noon:13,Evening:19,Night:23,'3 AM':3},hr=()=>HRS[hourSet]??new Date().getHours();
+const slot=()=>{const h=hr();return h<5?'deep':h<11?'morn':h<16?'noon':h<21?'eve':'night'};
+const TIME={deep:[['It is 3 AM energy in here.','Good people sleep. And us?'],['Who drives at this hour?','Bakers, thieves and you.'],['Nothing good happens now.','Except shawarma.']],
+ morn:[['Good morning, sunshine.','Your face says otherwise.'],['Early bird gets the worm.','You get the traffic.'],['Coffee first?','I drink petrol. You drink hope.']],
+ noon:[['It is noon. I am a frying pan.','Please add two eggs.'],['Lunch time.','You eat. I watch. As always.'],['The sun is brutal today.','Still kinder than your parking.']],
+ eve:[['Nice sunset.','I almost forgot who is driving.'],['Work is finished.','Your excuses start now.'],['Everyone is going home.','So nobody is moving.']],
+ night:[['The night is quiet.','Like your phone.'],['Look at the stars.','No! Look at the ROAD!'],['Night drive, nice music...','Then you started singing.']]};
+const LIFE=[['Follow your dreams, they said.','You did. You are in traffic.'],['You are one in a million.','So 8000 people are like you.'],['Money cannot buy happiness.','It buys petrol. Close enough.'],['What is your five year plan?','Mine: not sold for parts.'],['Life is a long road.','You missed the exit in 2015.'],['Be yourself, they say.','In your case, get advice first.'],['Age is only a number.','Your knees disagree.'],['You start the gym on Sunday.','You never said which year.'],['Everything happens for a reason.','Sometimes the reason is you.']],
+ LOVE=[['Love is like my warranty.','It ends, then problems start.'],['She said: me or the car!','I miss her cooking.'],['I loved a tow truck once.','She picked up someone else.'],['You two are like my wipers.','Always together, never talking.'],['She needs more space.','Fold the back seats.'],['A good relation needs trust.','And separate chargers.'],['She said: we need to talk.','I turned the radio up for you.']],
+ BRUTAL=[['Your ex called.','Kidding. Nobody called.'],['I believe in you.','I believed the fuel gauge too.'],['Some people light up a room.','You leave the headlights on.'],['You have a great face...','...for night driving.'],['I met your type before.','We call it a recall.'],['She did not leave you.','She found a faster car.'],['You are not useless.','You are a good bad example.'],['Your cooking and my exhaust.','Same smell. Mine is legal.'],['They say opposites attract.','So where is your genius?'],['Your bank account and my tank.','Both on reserve. Always.'],['You text: on my way.','You are still in the shower.'],['Your friends say you are deep.','So is a pothole.'],['Beauty is on the inside.','Let us hope so.'],['You asked for a sign.','You drove past it.']],
+ WARM=['Do not tell anyone. I like you.','You are my favorite mistake.','Other drivers? I would miss you.','We are a good team. Shh.'];
+/* what he keeps after the engine is off. On the chip this goes to flash memory */
+const LV=[['Stranger',0],['Passenger',30],['Driver',90],['Partner',200],['Blood brother',400]],NL=()=>({trips:[],n:0,km:0,pts:0,best:0,won:0,lost:0,up:0});
+let life=NL();try{const v=JSON.parse(localStorage.getItem('face-life'));if(v&&Array.isArray(v.trips))life={...NL(),...v}}catch{}
+const keep=()=>{try{localStorage.setItem('face-life',JSON.stringify(life))}catch{}},fr=()=>{let i=0;LV.forEach((l,j)=>{if(life.pts>=l[1])i=j});return i};
+const gain=p=>{const a=fr();life.pts=max(0,life.pts+p);if(fr()>a)life.up=1;keep()};
+const ago=d=>{const n=rd((new Date().setHours(0,0,0,0)-new Date(d).setHours(0,0,0,0))/864e5);return n<1?'Last trip':n===1?'Yesterday':n+' days ago'},days=d=>(Date.now()-d)/864e5;
+const rankUp=()=>{if(!life.up)return[];life.up=0;keep();const n=fr();return[['Victory',`New rank: ${LV[n][0]}!`],[['','Respect','War paint','Golden king','Blood oath'][n]||'Proud',['','You are not a total stranger now.','OK. You can really drive.','You earned my gold. Partner.','Brothers of the road. Forever.'][n]]]};
+const talkSeq=a=>{seq=a.filter(Boolean);if(seq.length)next_()};
+function endTrip(quietly){const L=t.km>.3?avg():0,last=life.trips[life.trips.length-1],nearly=t.km<2;
+ if(t.saved){life.pts=max(0,life.pts-t.saved.p);life.km-=t.saved.km;life.n--;life.trips.pop()}
+ const prev=t.saved?life.trips[life.trips.length-1]:last,rec=t.km>5&&L>0&&(!life.best||L<life.best-.05),p=nearly?0:rd(min(20,t.km/3)+(t.hbAll?-4*min(6,t.hbAll):9)+(L&&L<7.5?6:0)-(t.wasteAll>.5?3:0));
+ const e={at:Date.now(),km:+t.km.toFixed(2),m:rd(t.trip/60),l:+L.toFixed(1),hb:t.hbAll,p};life.trips.push(e);if(life.trips.length>30)life.trips.shift();life.n++;life.km+=e.km;t.saved=e;const old=life.best;if(rec)life.best=e.l;gain(p);
+ if(bet)settle(bet.k==='fuel'?betL()<=bet.x&&t.km-bet.k0>1:true,1);if(quietly)return;
+ const a=[];if(nearly&&level!=='Polite')a.push(['Mocking laugh',`${rd(t.km*1000)} meters?! You have legs!`]);else a.push([t.hbAll>2?'Unimpressed':'Proud',`${t.km.toFixed(0)} km, ${hm(t.trip)}${L>0?`, ${L.toFixed(1)} L/100`:''}.`]);
+ if(rec&&old)a.push(['Victory',`New fuel record! Old one was ${old.toFixed(1)}.`]);else if(prev&&!nearly&&prev.hb-t.hbAll>=2)a.push(['Suspicious',`${prev.hb} hard brakes before, ${t.hbAll} now. Who ARE you?`]);else if(prev&&!nearly&&t.hbAll-prev.hb>=2)a.push(['Headache',`${t.hbAll} hard brakes. Before: ${prev.hb}. Shame.`]);
+ talkSeq([...a,...rankUp()])}
+function greet(){if(t.offT<=900&&t.trip>30)return say('',1,1,['Back so soon?','Miss me already?','Forgot your phone again?']);
+ const rested=t.drive>5400&&t.offT>900;t=NEW();forget('');bet=null;const l=life.trips[life.trips.length-1],n=fr(),a=[];
+ if(!l)a.push(['Cold stare',`I am ${NAME}. I forget nothing.`],['Suspicious','Who are you? Sit. Drive. No jokes.']);
+ else{const d=days(l.at),w=ago(l.at);
+  if(d>=3)a.push(['Side eye',`${rd(d)} days alone. I made friends with a spider.`]);else if(l.hb>=3)a.push(['Suspicious',`${w}: ${l.hb} hard brakes. I did not forget.`]);else if(l.l&&life.best&&l.l<=life.best&&l.km>5)a.push(['Proud',`${w} we made our fuel record: ${l.l}!`]);else if(life.n%10===0)a.push(['Proud',`Trip number ${life.n+1} together!`]);else if(l.km>5&&!l.hb)a.push(['Respect',`${w} you drove clean. Do it again.`]);
+  else a.push([['Cold stare','Unimpressed','Smirk','Respect','Blood oath'][n],['You again.','Hello, passenger.','Welcome back, driver.','There you are, partner!','My brother! Where to?'][n]])}
+ if(rested)a.unshift(['Proud','Good break. I feel new!']);if(S.temp<50&&!a[1])a.push(['Sleepy',slot()==='morn'?'Morning. Let me warm up first.':'Cold engine. Go easy.']);talkSeq([...a,...rankUp()])}
+/* bets: 10 minutes, never about speed */
+let bet=null;const betL=()=>(t.fuel-bet.f0)/max(.1,t.km-bet.k0)*100;
+function newBet(k){const x=life.best?max(5.5,+(life.best+.6).toFixed(1)):8,o={brake:'No hard brake for 10 minutes. You will fail.',fuel:`Stay under ${x} L/100 for 10 min.`,rev:'Stay under 3500 RPM. Can your foot do it?',idle:'10 minutes, no long idling. Easy? For others.'};
+ k=k||any(...['brake','idle'],...(HASF?['fuel']:[]),...(HASR?['rev']:[]));bet={k,x,left:600,h0:t.hbAll,f0:t.fuel,k0:t.km,over:0};t.betDone=1;talkSeq([['Evil plan','I have a bet for you...'],['Smirk',o[k]]])}
+function settle(win,q){const k=bet.k;bet=null;if(win){life.won++;gain(10)}else{life.lost++;gain(-3)}if(q)return;
+ talkSeq(win?[[any('Shocked','Suspicious'),any('You... won? Check the sensors!','Impossible. You did it.')],['Respect',`Fine. Respect. Bets won: ${life.won}.`]]:[['Mocking laugh',{brake:'HA! Hard brake! I win!',fuel:'HA! You drink like a truck!',rev:'HA! Heavy foot! I win!',idle:'HA! Asleep at the wheel! I win!'}[k]],['Boss',any('I accept payment in premium fuel.',`You lost ${life.lost} so far. I count.`)]])}
+function betTick(d,dt){if(demo)return;if(!bet){if(!t.betDone&&t.trip>300&&S.speed>20&&S.speed<110&&S.temp>70&&quiet<=0&&!tx&&!xp&&level!=='Polite'&&t.drive<9000)newBet();return}
+ bet.left-=d;const k=bet.k;if(k==='brake'&&t.hbAll>bet.h0||k==='idle'&&t.idle>120)return settle(false);if(k==='rev'){bet.over=S.rpm>3500?bet.over+dt:0;if(bet.over>.6)return settle(false)}if(bet.left<=0&&!tx){if(k==='fuel'&&t.km-bet.k0<1){bet.left=60;return}settle(k!=='fuel'||betL()<=bet.x)}}
+/* motion sensor and GPS */
+let tilt=0,tiltTo=0,tiltT=0,bumps=0;
+const MOVE={bump(){bumps++;hv+=9;kick2=1;const f=S.speed>35;show(f?'Rage':any('Shocked','Headache','Nervous'),7,2,f?['MY SPINE! That was a speed bump!','We were flying! I am not a plane!']:[`Speed bump number ${bumps}. Who builds these?`,'Ouch. My suspension felt that.','Hop! Again? HOP!'])},
+ hill(){tiltTo=-.12;tiltT=7;show(any('Tired','War cry'),7,2,['Uphill! Push! No, really. Push!','My pistons are doing leg day.'])},side(){tiltTo=.3;tiltT=7;show('Nervous',7,2,['We are tilting. WE ARE TILTING!','If we roll, I tell your mother.'])},
+ top(){show(any('Proud','Golden king'),8,2,['1900 meters! I can see my factory.','Thin air. Big view. No traffic.'])},fresh(){show(any('Scanner','Suspicious'),8,2,['New road! Never been here before.','GPS is confused. I like it.'])},home(){show(any('Respect','Sleepy'),8,2,['Home. The fridge missed you.','We made it. Do not forget me here.'])}};let kick2=0;
+/* a free moment: a joke, some mocking, or only a face. Never at high speed */
+const tell=l=>{const[a,b]=from(l);seq=[[any('Storyteller','Smirk','Philosopher'),a],[l===LOVE?any('Heartbroken','Laugh','Mocking laugh'):l===BRUTAL?any('Mocking laugh','Clown','Boss','Reaper'):slot()==='night'&&l===TIME.night||l===TIME.deep?'Moonlight':any('Laugh','Mocking laugh','Clown','Wink'),b]];next_()};
+function moment(){const p={Polite:.35,Cheeky:.6,Brutal:.85}[level];if(talk==='Off'||S.speed>110||t.drive>10800||Math.random()>p)return show(draw_(),7,1);const x=Math.random();
+ if(fr()>1&&x<.08)return show(any('Respect','Wink'),7,2,[from(WARM)]);if(x<.24)return tell(TIME[slot()]);if(level==='Polite')return joke();
+ if(x<.4)return tell(LIFE);if(x<.55)return tell(LOVE);if(level==='Brutal'&&x<.75)return tell(BRUTAL);if(x<.83)return S.speed>5?mockO():joke();if(x<.93)return mockD();joke()}
+/* mocking with proof. lv 1 = Cheeky and Brutal */
+const mock_=(id,gap,if_,face,say)=>({id,gap,face,say,if:()=>level!=='Polite'&&if_()});
+R_.splice(R_.findIndex(r=>r.id==='jam'),0,
+ mock_('race',240,()=>t.race>0,['Eye roll','Unimpressed'],['Full gas... to a red light. Bravo.','We won! First at the traffic light.','All that fuel for 200 meters.']),
+ mock_('revs',180,()=>t.show>2.2,['Unimpressed','Eye roll','Clown'],['Who are we impressing?','Loud. And still parked.','Very scary. The cat left.']),
+ mock_('stir',300,()=>t.shifts.length>=5,['Mocking laugh','Eye roll'],['Pick a gear! Are you stirring soup?','Up, down, up, down... New hobby?']),
+ mock_('scream',240,()=>t.high>4,['Unimpressed','Headache'],['There are MORE gears, you know.','I am screaming. Shift!']),
+ mock_('snail',600,()=>t.slow>45,['Unimpressed','Sleepy','Mocking laugh'],['A goat just overtook us.','I have seen faster mountains.','Are we driving or posing?']),
+ mock_('brake2',90,()=>t.hbNew>0&&t.hbAll>1,['Mocking laugh','Nervous','Eye roll'],[()=>`Hard brake number ${t.hbAll}. I am counting.`,'My nose is now in the bumper.','He stopped like a donkey. Not you. Maybe.']),
+ mock_('wow',1800,()=>t.hbAll>=3&&t.smooth>300,['Suspicious','Side eye'],['Who are you? Where is my driver?','5 calm minutes. Are you sick?']));
+function watch(dt,d){/* small extra memories for the mocking rules */
+ t.fastT=ac>6?clock:t.fastT;t.race=S.speed<2&&S.rpm>300&&clock-t.fastT<14&&clock-t.brT<9?1:0;t.brT=ac<-14?clock:t.brT;
+ t.show=S.speed<2&&S.rpm>3000&&S.temp>=60?t.show+dt:0;t.high=S.rpm>4000&&S.speed>5&&S.speed<90&&+S.gear<6?t.high+dt:0;t.slow=S.speed>8&&S.speed<34&&abs(ac)<3?t.slow+d:0;t.shifts=t.shifts.filter(q=>clock-q<60);t.hbNew=max(0,t.hbNew-dt);if(cur[2]&&cur[0]!=='fault')seq=[]}
+/* mood picks the kind of random face: happy, annoyed or tired */
+const HAPPY=['Grin','Smirk','Laugh','Victory','Love this car','Boss','Wink','Evil plan','Gear head','Pirate','Party','Whistle','Target locked','Scanner','Proud','Battle ready','Sneaky','Hunter'],ANNOY=['Growl','Suspicious','Disgusted','Rage','Side eye','Headache','Impatient','Nervous','Reaper','Possessed','Target locked','Evil plan'],TIRED=['Tired','Sleepy','Bored','Clock watcher','Dizzy','Confused','Static','Hypno'];
+const EXTRA=()=>['','Respect','War paint','Golden king','Blood oath'].slice(1,fr()+1),pool=()=>t.drive>7200?TIRED:t.mood<-.25?ANNOY:t.idle>90?['Bored','Whistle','Side eye','Gear head','Scanner','Confused','Hypno','Static']:[...HAPPY,...EXTRA()];
+const draw_=()=>{const p=pool();let q=deck.filter(k=>p.includes(k));if(!q.length){deck=[...p];q=deck.filter(k=>k!==lastX)}lastX=q[fl(Math.random()*q.length)];deck=deck.filter(k=>k!==lastX);return lastX};
+/* resting face also carries how he feels */
+function rest(k){const e=E[k];if(!/idle|trot|run/.test(k))return e;if(k==='idle'&&t.idle>600)return X_.Impatient;if(k==='idle'&&t.idle>300)return X_.Sleepy;if(t.drive>7200)return{...e,eh:e.eh*.68,sl:.05,by:-2,mc:2,mo:0,mt:'line',exh:.15};if(t.mood<-.3)return{...e,sl:.62,mc:-3,mo:e.mo?5:0};if(t.mood>.55&&k!=='idle')return{...e,c:'gold',mc:11};return e}
+function mind(){const m=mood();if(!m[2]&&t.crev>1.2)return['crev','Cold engine, keep RPM low',1];return m}
+/* the backgrounds are 102 rows: move them down and grow the sky for the round screen */
+function lift(){const top=F.slice(0,4*GW);F.copyWithin(OY*GW,0,102*GW);for(let y=0;y<OY;y++)F.set(top.subarray((y&3)*GW,(y&3)*GW+GW),y*GW);F.fill(DARK,BOT*GW)}
+function scene(dt){const k=xp?'x':cur[0],sp=cl(D.speed/140,0,1);
+ GH=102;BG[bg]();GH=160;lift();
+ ft+=dt;if(ft>.03&&!still){ft=0;const w=S.gear==='R'?0:(sp>.5&&Math.random()<sp*.7?-1:0),h=X.fire;if(h>.04)for(let x=0;x<GW;x++)f1[BOT*GW+x]=min(36,36*h*(.55+hs(x+fl(T*9))*.5));for(const s of[-1,1]){const p=at(s*47,-7);if(X.exh>.05)heat(f1,p[0],p[1],2,min(36,14+26*X.exh))}burn(f1,3.1,w);if(X.eyef>.05)for(const s of[-1,1])for(const dx of[-7,0,7]){const p=at(s*18+dx,-6-X.eh*.3);heat(f2,p[0],p[1],2,min(36,34*X.eyef))}burn(f2,3.4,w)}
+ showF(f1);const j=max(0,X.mo-9)*.38;helmet(j);
+ const icon=cur[0]==='fault'&&!xp&&T%3>1.9;
+ if(icon){for(let y=0;y<9;y++)for(let x=0;x<13;x++)if(ENG[y][x]==='#')for(let q=0;q<4;q++)for(let r=0;r<4;r++)mk(hd.x-26+x*4+r,hd.y-14+y*4+q,1);stamp(pal)}
+ else{const o=1-sin(PI*blink)*.98;if(X.vis<.6){eye(-1,o);eye(1,o)}mouth();stamp(pal);
+  if(kind==='patch'){const k=K('#4a2230'),q=K('#7a3c4c');ln(...at(-34,-20),...at(38,-2),(x,y)=>{px(x,y,k);px(x,y+1,k)});pol(ap([[7,-13],[29,-10],[30,1],[22,9],[13,8],[7,0]]),k);ln(...at(8,-12),...at(28,-9),(x,y)=>px(x,y,q));const p=at(18,-3);for(const d of[-3,3])ln(p[0]-3,p[1]+d,p[0]+3,p[1]-d,(x,y)=>px(x,y,PAL.bone[1]))}
+  if(X.eyef>.05&&!/up|down/.test(kind))showF(f2);brow(-1,o);brow(1,o);
+  if(X.vis>.03){const y=mix(-70,-15,X.vis);mp(ap([[-37,y+2],[-34,y],[34,y],[37,y+2],[35,y+17],[27,y+21],[8,y+20],[3,y+14],[-3,y+14],[-8,y+20],[-27,y+21],[-35,y+17]]),1);mp(ap([[-34,y+3],[34,y+3],[32,y+15],[26,y+18],[9,y+17],[5,y+11],[-5,y+11],[-9,y+17],[-26,y+18],[-32,y+15]]),3);const g=still?-18:(T*38%130)-65;for(let q=y+3;q<y+18;q++)for(const[d,w]of[[0,4],[6,2]])for(let i=0;i<w;i++){const p=at(g+d+i-(q-y)*.7,q),e=fl(p[1])*GW+fl(p[0]);if(M[e]===3)M[e]=4}stamp(pal)}}
+ /* effects */
+ if(k==='x'&&xp==='Victory')for(let i=0;i<26;i++){const u=(T*(.35+hs(i)*.3)+hs(i+5))%1;rc(hs(i+9)*GW+sin(T*3+i)*4,u*GH,2,1+i%2,PAL[['gold','red','ice','toxic'][i%4]][1])}
+ if(xp==='Dizzy')for(let i=0;i<4;i++){const a=T*3+i*TAU/4,x=hd.x+cos(a)*34,y=24+sin(a)*5;rc(x-2,y,5,1,PAL.gold[1]);rc(x,y-2,1,5,PAL.gold[1]);px(x,y,PAL.gold[0])}
+ if(xp==='Crying')for(const s of[-1,1])for(let i=0;i<4;i++){const u=(T*1.1+i/4)%1,p=at(s*20,4+u*30);rc(p[0]-1,p[1],3,4,PAL.ice[1]);px(p[0]-1,p[1],PAL.ice[0])}
+ if(xp==='Love this car')for(let i=0;i<6;i++){const u=(T*.4+i/6)%1,x=10+(i*43%140)+sin(T*2+i)*3,y=90-u*86;rc(x,y,2,2,PAL.rose[1]);rc(x+3,y,2,2,PAL.rose[1]);rc(x,y+2,5,1,PAL.rose[1]);rc(x+1,y+3,3,1,PAL.rose[2]);px(x+2,y+4,PAL.rose[2])}
+ if(/Rage|Growl|Headache|Impatient/.test(xp)||cur[0]==='red'&&!xp){const p=at(33,-27),z=sin(T*10)>0?1:0,r=PAL.red[1];for(const[a,b]of[[-1,-1],[1,-1],[-1,1],[1,1]]){rc(p[0]+a*(3+z)-1,p[1]+b*2-(b<0?3:-1),2,3,r);rc(p[0]+a*(4+z)-1,p[1]+b*2,3,1,r)}}
+ if(k==='cold'){for(let i=0;i<20;i++){const l=4+hs(i)*12;pol([[i*8,0],[i*8+8,0],[i*8+4,l]],(x,y)=>{F[y*GW+x]=PAL.ice[x%8<3?0:x%8<5?1:2]})}for(let i=0;i<30;i++){const u=(T*(.14+hs(i)*.2)+hs(i+6))%1;px(hs(i+2)*GW+sin(T+i)*5-dist*.1%9,u*GH,K('#ffffff'))}if(sin(T*2.4)>.3)smoke.length<30&&!still&&Math.random()<.4&&smoke.push({x:hd.x+6,y:hd.y+20,vx:18,vy:-7,r:2,a:.7,c:'#dff4ff'})}
+ if(k==='hot'){const lv=BOT-13;for(let x=0;x<GW;x++)for(let y=fl(lv+sin(x*.16+T*4)*2+sin(x*.07-T*3)*2);y<GH;y++)if(bay(x,y)<.62)px(x,y,PAL.red[y<lv+3?1:2]);for(let i=0;i<8;i++){const u=(T*.8+hs(i))%1;disc(hs(i+4)*GW,BOT-u*14,1+u*1.6,PAL.red[0])}for(const s of[-1,1]){const u=(T*.7+(s>0?.5:0))%1,p=at(s*37,-18+u*u*38);rc(p[0]-1,p[1],3,4,PAL.ice[1]);px(p[0],p[1]-1,PAL.ice[1]);px(p[0]-1,p[1]+1,PAL.ice[0])}if(!still&&Math.random()<.35&&smoke.length<30)smoke.push({x:hd.x+(Math.random()<.5?-1:1)*44,y:hd.y-12,vx:Math.random()*8-4,vy:-24,r:2,a:.9,c:'#f0e8e8'})}
+ if(cur[0]==='off'&&!xp)for(let i=0;i<3;i++){const u=still?.2+i*.3:(T*.25+i/3)%1;glyph('Z',116+u*20+sin(u*7)*2,48-u*26,u>.55?2:1,PAL.bone[1])}
+ if((cur[1]==='Whoa!'&&!xp)||xp==='Shocked')for(const x of[8,142])glyph('!',x,58+rd(sin(T*18)),2,PAL.red[1]);if(xp==='Whistle')for(let i=0;i<3;i++){const u=(T*.55+i/3)%1,x=hd.x+22+u*40,y=hd.y+12-u*46+sin(u*9)*4;rc(x,y,3,3,PAL.gold[1]);rc(x+2,y-6,1,7,PAL.gold[1]);rc(x+3,y-6,2,2,PAL.gold[1])}
+ if(xp==='Nervous')for(const s of[-1,1]){const u=(T*.8+(s>0?.5:0))%1,p=at(s*33,-20+u*u*34);rc(p[0]-1,p[1],3,4,PAL.ice[1]);px(p[0],p[1]-1,PAL.ice[1])}
+ if(xp==='Party')for(let i=0;i<30;i++){const u=(T*(.4+hs(i)*.3)+hs(i+5))%1;rc(hs(i+9)*GW+sin(T*3+i)*5,u*GH,2,1+i%2,PAL[['gold','rose','ice','toxic','violet'][i%5]][1])}
+ if(xp==='Choking'&&!still&&Math.random()<.4&&smoke.length<34)smoke.push({x:hd.x+(Math.random()<.5?-1:1)*47,y:hd.y-10,vx:Math.random()*12-6,vy:-20,r:2,a:1.1,c:'#4a4650'});if(xp==='Breathless'&&!still&&Math.random()<.3&&smoke.length<34)smoke.push({x:hd.x,y:hd.y+22,vx:Math.random()*30-15,vy:6,r:2,a:.8,c:'#ff9a6a'});
+ if(xp==='War paint'||xp==='Blood oath')for(const s of[-1,1])for(const y of[7,11])ln(...at(s*20,y),...at(s*32,y-3),(a,b)=>{px(a,b,PAL.red[1]);px(a,b+1,PAL.red[2])});
+ if(xp==='Golden king'){pol(ap([[-17,-30],[-20,-46],[-9,-37],[0,-49],[9,-37],[20,-46],[17,-30]]),DARK);pol(ap([[-16,-31],[-18,-43],[-8,-35],[0,-46],[8,-35],[18,-43],[16,-31]]),(a,b)=>{F[b*GW+a]=PAL.gold[bay(a,b)<.3?0:1]});for(const x of[-10,0,10]){const p=at(x,-33);rc(p[0]-1,p[1]-1,3,3,PAL.red[1])}}
+ if(xp==='Clown'){const p=at(0,8);disc(p[0]+.5,p[1]+.5,6,DARK);disc(p[0]+.5,p[1]+.5,5,PAL.red[1]);disc(p[0]-1,p[1]-1,1.5,PAL.red[0])}
+ if(xp==='Suspicious')glyph('?',138,42+rd(sin(T*4)*2),2,PAL.bone[1]);
+ if(abs(steer)>.35&&D.speed>25&&!still&&smoke.length<34)smoke.push({x:80-steer*50,y:118,vx:-steer*(20+Math.random()*30),vy:-8-Math.random()*14,r:3,a:.95,c:'#e8dcd0'});
+ for(let i=smoke.length;i--;){const p=smoke[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.r+=dt*8;p.a-=dt*.8;if(p.a<=0)smoke.splice(i,1);else disc(p.x,p.y,p.r,K(p.c),p.a)}
+ if(sp>.35&&!still)for(let i=0;i<10;i++){const y=i<5?32+i*6:121-(i-5)*5,l=6+sp*20*hs(i),x=GW+4-((dist*(2+hs(i+3)*1.5)+i*53)%220);rc(S.gear==='R'?GW-x:x,y,l,1,K('#fff4e0'))}
+ if(/Possessed|Static/.test(xp)&&!still&&T*2%1<.35){const y0=fl(hs(fl(T*12))*80),s=fl(hs(fl(T*12)+4)*12)-6;for(let y=y0;y<y0+9;y++){const r=F.slice(y*GW,y*GW+GW);for(let x=0;x<GW;x++)F[y*GW+x]=r[(x+s+GW)%GW]}}
+ if(bet){const m='BET '+Math.ceil(bet.left/60)+'m',w=tw(m)+8,x=rd(80-w/2);rc(x,5,w,15,DARK);rc(x+1,6,w-2,13,PAL.violet[2]);rc(x+2,7,w-4,11,K('#14121d'));text(m,x+4,8,PAL.violet[0]);rc(x+3,16,rd((w-6)*cl(bet.left/600,0,1)),1,PAL.violet[1])}
+ if(gf>0){/* gear badge, top left */const o=gf>.88?(1-gf)/.12:gf<.1?gf/.1:1,x=63,k=gfU?PAL.gold:PAL.ice;rc(x,5,34,27,DARK);rc(x+1,6,32,25,k[2]);rc(x+2,7,30,23,K('#14121d'));glyph(gfT,x+4,8,3,k[1]);const b=still?0:rd(sin(T*9)*1.2),y=gfU?14+b:22+b;for(let i=0;i<4;i++)rc(x+25-i,y+(gfU?i:-i),1+i*2,1,k[0]);rc(x+24,gfU?y+4:y-7,3,4,k[0])}
+}
+
+function frame(dt){
+ const pv=D.speed,q=still?1:1-exp(-dt*7);D.speed=mix(D.speed,S.speed,q);D.rpm=mix(D.rpm,S.rpm,still?1:1-exp(-dt*12));D.temp=mix(D.temp,S.temp,q);
+ ac=mix(ac,dt?cl((D.speed-pv)/dt,-60,60):0,1-exp(-dt*6));held+=dt;carModel(dt);think(dt);let m=mind();const calm=!m[2]&&!/off|cold|down/.test(m[0]);
+ if(calm&&ac<-HB)m=['brake','Whoa!'];else if(!m[2]&&abs(steer)>.45&&S.speed>25&&!cur[2])m=['drift','Drifting!'];
+ {const b=m[0],need=jump>0?.1:m[2]?.5:b==='brake'?.12:b==='drift'?.4:/up|down/.test(b)?1.5:b==='off'||cur[0]==='off'?.2:/gas|cold|rev/.test(b)?.7:2.2;
+  if(b===cur[0]){ct=0;cur=m}else{if(cand!==b){cand=b;ct=0}ct+=dt;if(ct>need&&(held>(/brake|drift/.test(cur[0])?1.4:3.5)||m[2]||jump>0||/brake|off/.test(b)||cur[0]==='off')){held=0;ct=0;if(!still)hv+=1.2;if(m[2]||!xp&&!/off/.test(b))say(b,m[2]?1:.35,m[2]);cur=m}}}
+ if(xp){xt+=dt;if(xt>xl||cur[2]&&xt>min(3,xl*.5)){xp='';ng=max(ng,wait());exprUI()}}else if(/idle|trot|run|fast|gas/.test(cur[0])&&!still&&!tx){ng-=dt;if(ng<0)moment()}
+ exc=mix(exc,(calm?1:0)*cl(max(0,ac)/15+max(0,S.rpm-3200)/4000,0,1),1-exp(-dt*(ac>2?4:1.5)));
+ gf=max(0,gf-dt*.5);if(S.gear!==lastG){const a=+S.gear||0,b=+lastG||0;if(a&&a!==b&&!still&&jump<=0){const up=a>b,k=(up?'u':'d')+a;gf=1;gfT=S.gear;gfU=up;if(gfU!==t.dir)t.shifts.push(clock);t.dir=gfU;if(FACE[k+0]&&!seq.length&&src_!==2&&!cur[2]&&(gT<=0||mode==='')){const q=k+(S.speed>GSP[k]||up&&D.rpm>4200?1:0);xp=q;src_=1;xt=0;xl=3;gT=1.8;hv-=1.5;say(q,.3);exprUI()}}lastG=S.gear}gT=max(0,gT-dt);
+ knowUI(dt);tiltT-=dt;if(tiltT<0)tiltTo=0;tilt=mix(tilt,tiltTo,1-exp(-dt*3));if(kick2>0)kick2=max(0,kick2-dt*2);const e=xp?FACE[xp]:rest(cur[0]),g={...B,...e};if(tx&&tx.n<tx.t.length&&!/wave|line|^o$/.test(e.mt||''))g.mo=max(4,g.mo*.6)+4*abs(sin(T*15));if(!xp){g.eh+=exc*4;g.mo+=exc*(g.mo?4:9);g.mw+=exc*4;g.mc+=exc*2;g.exh=max(g.exh,exc*1.1);if(calm)g.fire=max(g.fire,cl((S.rpm-3600)/3400,0,.8))}
+ const wk=e.k||'eye',wm=e.mt||'';if(wk!==kind){if(still||blink>0&&blink<=.55){kind=wk}else if(blink===0||blink>.95)blink=.95}if(blink<=.55||still||kind===wk){mt=wm;pal=PAL[xp==='Party'?['rose','gold','toxic','ice','violet'][fl(T*4)%5]:e.c];slit=e.slit||0}
+ const n=max(1,Math.ceil(dt/.008)),h=dt/n;for(const i of NK){if(still){X[i]=g[i];continue}for(let j=0;j<n;j++)[X[i],V[i]]=spr(X[i],V[i],g[i],70,14.5,h)}
+ for(const i of['eh','mo','eyef','fire','exh'])X[i]=max(0,X[i]);
+ tbx=still?(tx?1:0):mix(tbx,tx?1:0,1-exp(-dt*11));if(still)steer=st;else{for(let j=0;j<n;j++){[hit,hv]=spr(hit,hv,0,150,11,h);[steer,stv]=spr(steer,stv,st,80,13,h)}T+=dt;dist+=dt*D.speed*.8*(S.gear==='R'?-1:1);eph+=dt*(D.rpm>200?3+D.rpm/7000*24:0);
+  nb-=dt;if(nb<0&&blink===0){blink=1;nb=Math.random()<.2?.3:2+Math.random()*3.5}blink=max(0,blink-dt*(wk!==kind?3.6:6.5));nl-=dt;if(nl<0){lt=/idle|trot|run|cold/.test(cur[0])&&Math.random()<.7?[Math.random()*2-1,Math.random()*1.6-.8]:[0,0];nl=.6+Math.random()*1.9}
+  const l2=xp==='Suspicious'?[sin(T*2.4)*1.1,0]:xp==='Bored'?[cos(T*2)*1,-.8]:xp==='Side eye'?[-1.3,.2]:xp==='Eye roll'?[-cos(min(xt*2.2,PI*2))*1.4,-abs(sin(min(xt*1.1,PI)))*2.6+.4]:xp==='Impatient'?[cos(T*1.6)*1.1,-.9]:xp==='Nervous'?[sin(T*11)>0?1:-1,0]:xp==='Whistle'?[1.2,-1.2]:xp?[0,0]:abs(steer)>.2?[steer*1.3,0]:lt;look=look.map((v,i)=>mix(v,l2[i],1-exp(-dt*18)))}
+ const hard=/Rage|War cry|Maniac|Nitro/.test(xp)?1.5:xp?0:cur[0]==='red'?1.8:cur[0]==='cold'?1.2:exc*.9,bob=still?0:sin(T*(cur[0]==='off'?1.4:2.6))*1.1,la=still?0:/[Ll]augh|Victory|Party|Clown/.test(xp)?-abs(sin(T*13))*4:0;
+ hd={x:rd(80+X.lx+steer*9+(still?0:sin(T*79)*hard)),y:rd(76-tbx*(tx||textbox.L?2+6*(textbox.L||[0]).length:0)+X.ly+bob+la+hit*6+(still?0:sin(T*67)*hard*.7+sin(dist*.12)*cl(D.speed/140,0,1))),r:rd((X.rol+steer*.2+tilt)*50)/50,z:rd(X.sz*(1+hit*.05)*50)/50*1.16*(1-tbx*.17)};
+ const put=(i,v)=>{if($(i).textContent!==v)$(i).textContent=v};
+ put('msg',xp&&!cur[2]?(X_[xp]?xp:'Gear '+gfT):cur[1]);
+ scene(dt);textbox(dt);strip();C.putImageData(img,0,0)}
+
+/* ---------- car mode ---------- */
+const exprUI=()=>{},knowUI=()=>{};
+let src_=0;function show(k,l=8,auto,lines){src_=auto||0;xp=k;xt=0;xl=l;if(auto===2)say(k,1,1,lines);else say(k,auto?.6:1);if(!still)hv+=1.2}
+for(const r of R_){const f=r.if;if(/^(eco|thirst)$/.test(r.id))r.if=()=>HASF&&f();if(r.id==='idle10')r.say=[()=>HASF?`10 min idle. ${t.waste.toFixed(1)} L burned for nothing!`:'10 minutes. Go, or turn me off!']}
+const info=s=>{if($('info').textContent!==s)$('info').textContent=s};
+/* GPS or OBD speed arrives in steps: glide between the values, so braking is measured and not invented */
+let running=false,target=0,rate=3,lastV=0,lastFix=0,fixAcc=0,alt=null,altSaid=false,prevPos=null,obdOn=false,geoErr='';
+function newSpeed(v){const n=performance.now(),g=lastV?cl((n-lastV)/1000,.15,3):1;lastV=n;target=v<2.5?0:min(v,260);rate=max(2,abs(target-S.speed)/(g*1.05))}
+function gps(){if(!navigator.geolocation){geoErr='This browser has no GPS access';return}
+ navigator.geolocation.watchPosition(p=>{geoErr='';const c_=p.coords,n=performance.now();fixAcc=c_.accuracy;lastFix=n;if(c_.altitude!=null&&(c_.altitudeAccuracy??99)<40)alt=c_.altitude;
+  let v=c_.speed;if((v==null||v<0)&&prevPos){const R=6371000,a=PI/180,dy=(c_.latitude-prevPos.la)*a*R,dx=(c_.longitude-prevPos.lo)*a*R*cos(c_.latitude*a),s=(p.timestamp-prevPos.t)/1000;v=s>.5&&c_.accuracy<30?Math.hypot(dx,dy)/s:null}
+  prevPos={la:c_.latitude,lo:c_.longitude,t:p.timestamp};if(v!=null&&v>=0&&c_.accuracy<=60&&!obdOn)newSpeed(v*3.6);
+  if(alt>1500&&!altSaid&&running&&S.speed<90&&!cur[2]&&!tx){altSaid=true;show('Golden king',8,2,[`${rd(alt)} meters! I can see my factory.`])}
+ },e=>{geoErr=e.code===1?'Location is blocked. Allow it in Settings':'Waiting for GPS'},{enableHighAccuracy:true,maximumAge:0,timeout:20000})}
+/* motion sensor: gravity shows which way is up, whatever way the phone is mounted */
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent);let up=null,base=null,bumpT=0,leanT=0,yawS=0,motionOK=false;
+function motion(e){const g=e.accelerationIncludingGravity,a=e.acceleration,r=e.rotationRate;if(!g||g.x==null)return;motionOK=true;const s=IOS?-1:1,v=[g.x*s,g.y*s,g.z*s],dt=cl((e.interval||16)/(e.interval>1?1000:1),.005,.1);
+ if(!up){up=v;base=[...v]}const k=1-exp(-dt/1.5);up=up.map((q,i)=>mix(q,v[i],k));const m=Math.hypot(...up)||1,u=up.map(q=>q/m);
+ if(r&&r.alpha!=null){const w=(r.beta*u[0]+r.gamma*u[1]+r.alpha*u[2])*PI/180;yawS=mix(yawS,w,1-exp(-dt*4))}
+ if(!running)return;const ms=S.speed/3.6;st=abs(yawS)>.05?cl(-ms*yawS/5,-1.2,1.2):0;
+ if(a&&a.x!=null){const z=abs((a.x*u[0]+a.y*u[1]+a.z*u[2]));if(z>4.5&&S.speed>5&&S.speed<80&&performance.now()-bumpT>9000){bumpT=performance.now();if(!cur[2]&&!seq.length&&quiet<8)MOVE.bump();else bumps++}}
+ const bm=Math.hypot(...base)||1,an=Math.acos(cl((up[0]*base[0]+up[1]*base[1]+up[2]*base[2])/(m*bm),-1,1));leanT=an>.23?leanT+dt:0;if(leanT>4){leanT=0;base=[...up];if(S.speed>1&&S.speed<60&&!cur[2])MOVE.side()}}
+async function sensors(){try{if(typeof DeviceMotionEvent!=='undefined'){if(DeviceMotionEvent.requestPermission){if(await DeviceMotionEvent.requestPermission()==='granted')addEventListener('devicemotion',motion)}else addEventListener('devicemotion',motion)}}catch{}}
+let lock=null;const awake=async()=>{try{lock=await navigator.wakeLock?.request('screen')}catch{lock=null}};
+
+/* ---------- OBD over Bluetooth LE (ELM327 type). It only asks for data, it never writes to the car ---------- */
+let wr=null,buf='',done=null;const OS=[0xfff0,0xffe0,0x18f0,0xae00,'e7810a71-73ae-499d-8c15-faa9aef0c3f2','49535343-fe7d-4ae5-8fa9-9fafd205e455','6e400001-b5a3-f393-e0a9-e50e24dcca9e'];
+const cmd=(c_,ms=1500)=>new Promise(async res=>{buf='';const to=setTimeout(()=>{done=null;res('')},ms);done=v=>{clearTimeout(to);done=null;res(v)};try{const d=new TextEncoder().encode(c_+'\r');wr.properties.writeWithoutResponse&&wr.writeValueWithoutResponse?await wr.writeValueWithoutResponse(d):await wr.writeValue(d)}catch{clearTimeout(to);done=null;res('')}});
+const pid=async p=>{const a=(await cmd('01'+p)).replace(/[\s\r\n>]/g,'').toUpperCase(),i=a.indexOf('41'+p);if(i<0)return null;const h=a.slice(i+4),b=[];for(let j=0;j<8;j+=2){const v=parseInt(h.slice(j,j+2),16);if(isNaN(v))break;b.push(v)}return b.length?b:null};
+async function obd(){if(!navigator.bluetooth){info('Open this page in Bluefy to connect OBD');return}
+ try{info('Choose your OBD adapter');const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:OS});info('Connecting to '+(dev.name||'adapter'));const srv=await dev.gatt.connect();let rx=null;wr=null;
+  for(const s of await srv.getPrimaryServices()){let n=null,w=null;for(const c_ of await s.getCharacteristics()){if(!n&&(c_.properties.notify||c_.properties.indicate))n=c_;if(!w&&(c_.properties.writeWithoutResponse||c_.properties.write))w=c_}if(n&&w){rx=n;wr=w;break}}
+  if(!wr)throw Error('This device is not an OBD adapter');await rx.startNotifications();rx.addEventListener('characteristicvaluechanged',e=>{buf+=new TextDecoder().decode(e.target.value);if(buf.includes('>')&&done)done(buf)});
+  dev.addEventListener('gattserverdisconnected',()=>{obdOn=false;HASR=HASF=false;Object.assign(S,{temp:90,iat:36,mix:0,lh:0});if(running)S.rpm=900;info('OBD disconnected, using GPS')});
+  info('Talking to the car');for(const c_ of['ATZ','ATE0','ATL0','ATS0','ATH0','ATSP0'])await cmd(c_,2500);let ok=null;for(let i=0;i<3&&!ok;i++){await cmd('0100',9000);ok=await pid('0C')}
+  if(!ok)throw Error('The car did not answer. Turn the ignition on');obdOn=HASR=true;HASF=false;running=true;ui_();poll(dev)}catch(e){info(e.name==='NotFoundError'?'No adapter chosen':'OBD: '+e.message)}}
+async function poll(dev){let n=0,fuelRate=true,codes=-1;const slow=['05','0F','trim','fuel'];
+ while(dev.gatt.connected&&obdOn){let b=await pid('0C');if(b&&b.length>1&&running&&!demo)S.rpm=(b[0]*256+b[1])/4;b=await pid('0D');if(b)newSpeed(b[0]);const k=slow[n++%4];
+  if(k==='05'){b=await pid('05');if(b)S.temp=b[0]-40}else if(k==='0F'){b=await pid('0F');if(b)S.iat=b[0]-40}
+  else if(k==='trim'){const a=await pid('06'),c_=await pid('07');if(a)S.mix=(a[0]-128)*100/128+(c_?(c_[0]-128)*100/128:0)}
+  else{b=fuelRate?await pid('5E'):null;if(b&&b.length>1){S.lh=(b[0]*256+b[1])/20;HASF=true}else{fuelRate=false;b=await pid('10');if(b&&b.length>1){S.lh=(b[0]*256+b[1])/100*3600/14.7/745;HASF=true}}}
+  if(n%200===5){const a=(await cmd('0101',2000)).replace(/[\s\r\n>]/g,''),i=a.indexOf('4101');if(i>=0){const q=parseInt(a.slice(i+4,i+6),16)&127;if(q>0&&q!==codes)show('Headache',10,2,[`${q} fault code${q>1?'s':''} stored. Get the wrench.`]);codes=q}}
+  await new Promise(r=>setTimeout(r,20))}}
+
+/* ---------- running it ---------- */
+const ui_=()=>{$('go').hidden=running;for(const[i,k,v]of[['mBg','Background',bg],['mTalk','Talking',talk],['mJoke','Humour',level],['mWild','Mood changes',wild]])$(i).innerHTML=`${v}<small>${k}</small>`};
+let permitted=false;async function begin(d){demo=d;HB=d?20:13;if(!d&&!permitted){permitted=true;const m=sensors();gps();await m}awake();running=true;$('menu').hidden=true;
+ if(d){HASR=HASF=true;Object.assign(S,{speed:0,gear:'N',rpm:1200,temp:15,mf:0,mm:0});mode='auto';clk=0}else{mode='';if(!obdOn){HASR=HASF=false;Object.assign(S,{speed:0,gear:'D',rpm:900,temp:90,iat:36,mix:0,lh:0})}S.gear='D';lastG='D'}ui_()}
+$('start').addEventListener('click',()=>begin(false));$('demo').addEventListener('click',()=>begin(true));
+for(const i of['obd1','obd2'])$(i).addEventListener('click',async()=>{if(demo){demo=false;mode=''}$('menu').hidden=true;if(!permitted||!running)begin(false);await obd()});
+cv.addEventListener('click',()=>{if(running)$('menu').hidden=!$('menu').hidden});$('close').addEventListener('click',()=>{$('menu').hidden=true});
+const cyc=(a,v)=>a[(a.indexOf(v)+1)%a.length],put_=(k,v)=>{try{localStorage.setItem(k,v)}catch{}ui_()};
+$('mBg').addEventListener('click',()=>{bg=cyc(NAMES,bg);put_('face-bg',bg)});$('mTalk').addEventListener('click',()=>{talk=cyc(['Off','Sometimes','Always'],talk);if(talk==='Off')tx=null;put_('face-talk',talk)});
+$('mJoke').addEventListener('click',()=>{level=cyc(['Polite','Cheeky','Brutal'],level);put_('face-humour',level)});$('mWild').addEventListener('click',()=>{wild=cyc(['Calm','Normal','Lively'],wild);ng=min(ng,wait());put_('face-wild',wild)});
+$('end').addEventListener('click',()=>{mode='';if(demo){t=NEW();wasOn=false}demo=false;running=false;target=0;Object.assign(S,{speed:0,rpm:0,gear:'N'});seq=[];tx=null;xp='';$('menu').hidden=true;ui_();info('')});
+/* leaving the page or locking the phone saves the trip */
+let away=0;document.addEventListener('visibilitychange',()=>{if(document.hidden){away=Date.now();if(running&&!demo&&t.trip>60&&t.km>.3){const b=bet;bet=null;endTrip(1);bet=b}}else{awake();const g=(Date.now()-away)/1000;lastV=0;if(running&&!demo&&g>60){t.offT=g;wasOn=false}}});
+let sT=0;function status(dt){sT-=dt;if(sT>0||!running)return;sT=.7;if(demo)return info('Demo drive, not real data');const a=[];if(obdOn)a.push('OBD connected');const old=performance.now()-lastFix;a.push(geoErr||(!lastFix?'Waiting for GPS':old>8000?'GPS lost':`GPS ±${rd(fixAcc)} m`));if(!motionOK)a.push('no motion sensor');if(!lock)a.push('set Auto-Lock to Never');info(a.join(', '))}
+const fit=()=>{const d=devicePixelRatio||1,land=innerWidth>innerHeight,s=land?min(innerHeight-8,innerWidth*.62):min(innerWidth-4,innerHeight*.66),z=max(1,fl(s*d/160))/d;cv.style.width=cv.style.height=z*160+'px'};
+addEventListener('resize',fit);fit();ui_();S.rpm=0;D={speed:0,rpm:0,temp:90};cur=mood();
+let last=0;function loop(n){const dt=cl((n-last)/1000,0,.12);last=n;requestAnimationFrame(loop);if(demo&&mode)drive(dt);else if(running)S.speed+=cl(target-S.speed,-rate*dt,rate*dt);frame(dt);status(dt)}requestAnimationFrame(loop);
+}
+</script></body></html>
