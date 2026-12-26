@@ -20,6 +20,8 @@ button{font:inherit;color:#fff;background:#2c2422;border:0;min-height:50px;paddi
 #obdText{font-size:18px;margin:2px 4px 14px;-webkit-user-select:text;user-select:text}
 #obdBox button+button{margin-top:8px}
 #menu .two{margin:0 0 8px}
+.wide{grid-column:1/-1}
+#go #lvl{color:#ffd23c;margin:0 0 10px}
 button small{display:block;font-weight:400;font-size:13px;color:#c4b2a6}
 [hidden]{display:none!important}
 button:focus-visible{outline:3px solid #ffa02e}
@@ -28,9 +30,9 @@ button:focus-visible{outline:3px solid #ffa02e}
 <main id="stage">
 <canvas id="cv" width="160" height="160" role="img" aria-label="War helmet face. Tap for the menu."></canvas>
 <div id="info" role="status"></div>
-<div id="go"><button class="main" id="start">Start the drive</button>
-<div class="two"><button id="obd1">Connect OBD</button><button id="demo">Demo drive</button></div>
-<p>Set this up while parked. Tap the face later for the menu. Version 0.7</p></div>
+<div id="go"><p id="lvl"></p><button class="main" id="start">Start the drive</button>
+<div class="two"><button id="obd1">Connect OBD</button><button id="demo">Demo drive</button><button id="look0" class="wide"></button></div>
+<p>Set this up while parked. Tap the face later for the menu. Version 1.0</p></div>
 </main>
 <div id="menu" hidden>
 <div class="two"><button id="mBg"></button><button id="mTalk"></button><button id="mJoke"></button><button id="mWild"></button><button id="mVoice"></button><button id="mHear">Hear the voices<small>Tap to test</small></button><button id="obd2">Connect OBD</button><button id="end">End the trip</button></div>
@@ -43,7 +45,9 @@ const $ = (i) => document.getElementById(i),
   { sin, cos, abs, min, max, exp, PI } = Math;
 const cl = (v, a, b) => max(a, min(b, v)),
   mix = (a, b, t) => a + (b - a) * t;
-let S = { speed: 0, rpm: 800, temp: 90, iat: 36, mix: 0, lh: 0.8 },
+/* load, volt and cat stay empty when the car does not send them */
+const NONE = { load: null, volt: null, cat: null };
+let S = { speed: 0, rpm: 800, temp: 90, iat: 36, mix: 0, lh: 0.8, ...NONE },
   clk = 0;
 
 /* what the car is doing: first match wins */
@@ -101,6 +105,9 @@ function drive(dt) {
   S.speed += cl(v - S.speed, -18 * dt, 13 * dt);
   S.temp += cl(q - S.temp, -9 * dt, 8 * dt);
   demoRpm(dt, sh);
+  /* show turns and hills too */
+  st = S.speed > 20 ? cl(sin(clk * 0.5) * 3 - Math.sign(sin(clk * 0.5)) * 2, -1, 1) * (abs(sin(clk * 0.5)) > 0.67 ? 0.75 : 0) : 0;
+  hillTo = S.speed > 20 ? cl(sin(clk * 0.16) * 1.4, -1, 1) : 0;
 }
 /* ---------- pixel engine: 160 x 160 real pixels, 3 times bigger on a 480 x 480 screen ---------- */
 let GH = 102;
@@ -257,14 +264,42 @@ const PAL = Object.fromEntries(
     ash: '#a8a0b4 #776f86 #4a4458',
   }).map(([k, v]) => [k, v.split(' ').map(K)]),
 );
-const IRON = ['#12111c', '#242231', '#3a384c', '#5a586e', '#8d8ba0'].map(K),
-  FP = ['#4a0e1c', '#98201e', '#df4a1c', '#ff9028', '#ffd44e', '#fff8cc'].map(K);
+const metal = (v) => v.split(' ').map(K);
+/* one look for every 10 levels. m = metal from dark to light, rust = how much of it is rusty */
+const LOOKS = [
+  { name: '', m: metal('#14100f #2b2422 #453b38 #62564f #8f8177'), rust: 0.95 },
+  { name: 'Rusty Bucket', m: metal('#14100f #2b2422 #453b38 #655a55 #968a82'), rust: 0.5, patch: 1 },
+  { name: 'Road Grunt', m: metal('#11140f #24291f #3b4334 #5a644e #8f9a80'), rust: 0.12, patch: 1, stubs: 1 },
+  { name: 'Desert Raider', m: metal('#1c140c #3b2c1c #63492c #8f6d42 #cda76c'), scarf: ['#e2503a', '#a12a2a', '#64182a'], goggles: 1 },
+  { name: 'Warlord', m: metal('#12111c #242231 #3a384c #5a586e #8d8ba0'), spikes: 1 },
+  { name: 'War King', m: metal('#160f1e #2c2038 #473458 #6a5080 #a888bd'), spikes: 1, crown: 1, gold: 1 },
+  { name: 'Sand Reaper', m: metal('#1a1612 #41382c #766852 #b0a080 #ece0c0'), horns: 1, scarf: ['#4d4560', '#2b2638', '#17141f'], cracks: '#1a1612' },
+  { name: 'Iron Ghoul', m: metal('#0a1412 #16282a #274643 #3f6a5e #74a08a'), horns: 2, rust: 0.06, cracks: '#96e03c', glow: 1 },
+  { name: 'Storm Tyrant', m: metal('#0c1226 #1a2648 #2c427a #4a6cb4 #9cc4f4'), spikes: 2, cracks: '#c8f2ff', glow: 1, storm: 1 },
+  {
+    name: 'Wasteland Legend',
+    m: metal('#0b090c #18141a #2a232b #453a42 #7d6c70'),
+    spikes: 1,
+    horns: 1,
+    gold: 1,
+    scarf: ['#ffa02e', '#cf4a1c', '#7a1f1c'],
+  },
+  { name: 'Immortal Grudge', m: metal('#4a0e1c #a3241c #e8541a #ff9a2c #ffe27a'), spikes: 2, horns: 1, crown: 1, cracks: '#fff8cc', glow: 1, hot: 1 },
+];
+const RUST = metal('#2a120c #57230f #873a14 #b4571e #d9853a'),
+  FLASH = metal('#ff9028 #ffd44e #fff3a6 #fffbd0 #ffffff');
+let IRON = LOOKS[0].m,
+  LOOK = LOOKS[0],
+  flash = 0;
+const FP = ['#4a0e1c', '#98201e', '#df4a1c', '#ff9028', '#ffd44e', '#fff8cc'].map(K);
 
 /* ---------- backgrounds ---------- */
 let T = 2,
   dist = 0,
   eph = 0,
-  steer = 0;
+  steer = 0,
+  hill = 0,
+  hillTo = 0;
 const sky = (st, h = GH) => {
   const n = st.length - 1;
   for (let y = 0; y < h; y++) {
@@ -696,11 +731,21 @@ const showF = (b) => {
 };
 
 function iron(p, lift = 0) {
+  const a = cos(hd.r) / hd.z,
+    b = sin(hd.r) / hd.z,
+    ru = flash > 0.1 ? 0 : LOOK.rust || 0;
   scan(p, (x, y) => {
-    const u = (x - hd.x) / 46,
-      v = (y - hd.y) / 40,
-      l = 2.2 - v * 1.25 - u * 0.55 + lift + (bay(x, y) - 0.5) * 0.95;
-    F[y * GW + x] = IRON[cl(rd(l), 0, 4)];
+    const dx = x - hd.x,
+      dy = y - hd.y,
+      l = 2.2 - (dy / 40) * 1.25 - (dx / 46) * 0.55 + lift + (bay(x, y) - 0.5) * 0.95;
+    let m = IRON;
+    if (ru) {
+      /* rust spots stay on the helmet when it moves */
+      const u = dx * a + dy * b,
+        v = dy * a - dx * b;
+      if (sin(u * 0.23 + 1) + sin(v * 0.31 + u * 0.11) + sin((u - v) * 0.17 + 2) + bay(x, y) * 0.5 > 2.6 - ru * 2.6) m = RUST;
+    }
+    F[y * GW + x] = m[cl(rd(l), 0, 4)];
     M[y * GW + x] = 9;
   });
 }
@@ -716,6 +761,9 @@ const rim = () => {
 let FL = 0;
 function helmet(j) {
   FL = fr();
+  LOOK = LOOKS[lookNow()];
+  IRON = flash > 0.1 ? FLASH : LOOK.m;
+  behind(j);
   const st_ = [
     ['#ff5a3c', '#c4202a'],
     ['#ffa02e', '#cf4a1c'],
@@ -742,35 +790,36 @@ function helmet(j) {
     const [tx, ty] = at(s * 47, -6);
     rc(tx - 3, ty - 1, 7, 2, DARK);
   }
-  for (const [x, h] of [
-    [-24, 7],
-    [-12, 9],
-    [0, 11],
-    [12, 9],
-    [24, 7],
-  ]) {
-    iron(
-      ap([
-        [x - 4, -27],
-        [x + x * 0.12, -30 - h - (FL > 3 ? 4 : 0)],
-        [x + 4, -27],
-      ]),
-      1.6,
-    );
-    if (FL > 1) {
-      const G = FL > 2 ? PAL.gold : PAL.bone;
-      pol(
+  if (LOOK.spikes || LOOK.stubs)
+    for (const [x, h] of [
+      [-24, 7],
+      [-12, 9],
+      [0, 11],
+      [12, 9],
+      [24, 7],
+    ]) {
+      const top_ = LOOK.stubs ? -34 : -30 - h - (LOOK.spikes > 1 ? 5 : 0);
+      iron(
         ap([
-          [x - 3, -28],
-          [x + x * 0.12, -29 - h - (FL > 3 ? 4 : 0)],
-          [x + 3, -28],
+          [x - 4, -27],
+          [x + x * 0.12 - (LOOK.stubs ? 3 : 0), top_],
+          [x + x * 0.12 + (LOOK.stubs ? 3 : 0), top_],
+          [x + 4, -27],
         ]),
-        (i, j) => {
-          F[j * GW + i] = G[i < at(x, -30)[0] ? 0 : 1];
-        },
+        1.6,
       );
+      if (LOOK.gold)
+        pol(
+          ap([
+            [x - 3, -28],
+            [x + x * 0.12, top_ + 1],
+            [x + 3, -28],
+          ]),
+          (i, j) => {
+            F[j * GW + i] = PAL.gold[i < at(x, -30)[0] ? 0 : 1];
+          },
+        );
     }
-  }
   rim();
   iron(
     ap([
@@ -793,17 +842,18 @@ function helmet(j) {
   );
   rim();
   /* racing stripe, dark face opening, rivets, scratches */
-  pol(
-    ap([
-      [-5, -32],
-      [5, -32],
-      [4, -21],
-      [-4, -21],
-    ]),
-    (x, y) => {
-      F[y * GW + x] = st_[y < hd.y - 28 * hd.z ? 0 : 1];
-    },
-  );
+  if (!LOOK.goggles)
+    pol(
+      ap([
+        [-5, -32],
+        [5, -32],
+        [4, -21],
+        [-4, -21],
+      ]),
+      (x, y) => {
+        F[y * GW + x] = st_[y < hd.y - 28 * hd.z ? 0 : 1];
+      },
+    );
   pol(
     ap([
       [-31, -20],
@@ -851,7 +901,7 @@ function helmet(j) {
     [19, 34 + j],
   ]) {
     const p = at(x, y);
-    px(...p, FL > 3 ? PAL.gold[1] : IRON[4]);
+    px(...p, LOOK.gold ? PAL.gold[1] : IRON[4]);
     px(p[0], p[1] + 1, IRON[0]);
   }
   for (const [a, b, c_, d] of [
@@ -860,6 +910,212 @@ function helmet(j) {
     [-41, 9, -39, 15],
   ])
     ln(...at(a, b), ...at(c_, d), (x, y) => px(x, y, IRON[0]));
+  extras(j);
+}
+/* parts behind the helmet: horns and the end of the scarf */
+function behind(j) {
+  if (LOOK.horns)
+    for (const s of [-1, 1]) {
+      const cut = LOOK.horns > 1 && s > 0; /* the Ghoul lost one */
+      iron(
+        ap(
+          cut
+            ? [
+                [s * 30, -26],
+                [s * 45, -31],
+                [s * 48, -26],
+                [s * 46, -22],
+                [s * 40, -10],
+              ]
+            : [
+                [s * 25, -28],
+                [s * 34, -34],
+                [s * 37, -42],
+                [s * 33, -54],
+                [s * 43, -46],
+                [s * 48, -36],
+                [s * 48, -25],
+                [s * 42, -12],
+              ],
+        ),
+        1.4,
+      );
+      rim();
+      for (const [x0, y0, x1, y1] of cut
+        ? [[38, -29, 43, -17]]
+        : [
+            [34, -33, 46, -21],
+            [37, -41, 47, -36],
+          ])
+        ln(...at(s * x0, y0), ...at(s * x1, y1), (x, y) => {
+          px(x, y, LOOK.gold ? PAL.gold[1] : IRON[0]);
+          if (LOOK.gold) px(x + 1, y, PAL.gold[2]);
+        });
+    }
+  if (LOOK.scarf) {
+    const c = LOOK.scarf.map(K),
+      w = 1 + cl(D.speed / 60, 0, 2),
+      p = [],
+      q = [];
+    for (let i = 0; i <= 6; i++) {
+      const y = 33 + j - i * (0.6 + w * 0.5) + sin(T * (4 + w * 3) - i * 0.9) * (i * 0.5) + (3 - w) * i * 0.6;
+      p.push([-24 - i * 5.5, y]);
+      q.unshift([-24 - i * 5.5, y + 9 - i * 0.6]);
+    }
+    pol(ap([...p, ...q]), (x, y) => {
+      F[y * GW + x] = c[bay(x, y) < 0.35 ? 2 : 1];
+      M[y * GW + x] = 9;
+    });
+    rim();
+  }
+}
+/* parts on top: patches, scarf, goggles, crown, cracks, sparks */
+function extras(j) {
+  if (LOOK.patch)
+    for (const [x, y, w, h] of [
+      [15, -30, 13, 8],
+      [-43, 6, 6, 11],
+      [-24, 31 + j, 12, 5],
+    ]) {
+      pol(
+        ap([
+          [x, y],
+          [x + w, y + 1],
+          [x + w, y + h],
+          [x, y + h],
+        ]),
+        (a, b) => {
+          F[b * GW + a] = IRON[bay(a, b) < 0.4 ? 4 : 3];
+          M[b * GW + a] = 9;
+        },
+      );
+      rim();
+      for (const [a, b] of [
+        [1.5, 1.5],
+        [w - 1.5, 2],
+        [1.5, h - 1.5],
+        [w - 1.5, h - 1.5],
+      ])
+        px(...at(x + a, y + b), IRON[0]);
+    }
+  /* dents of the first look */
+  if (LOOK === LOOKS[0])
+    for (const [x, y, w] of [
+      [-22, -27, 9],
+      [22, -25, 8],
+      [-41, 13, 5],
+      [30, 27, 7],
+    ]) {
+      ln(...at(x - w / 2, y), ...at(x + w / 2, y + 1), (a, b) => px(a, b, RUST[0]));
+      ln(...at(x - w / 2 + 1, y + 2), ...at(x + w / 2 - 1, y + 3), (a, b) => px(a, b, IRON[4]));
+    }
+  if (LOOK.cracks) {
+    const k = K(LOOK.cracks),
+      on = !LOOK.glow || sin(T * 3) > -0.75;
+    if (on)
+      for (const l of [
+        [-34, -23, -28, -26, -25, -22],
+        [12, -31, 16, -26, 14, -22],
+        [42, -4, 39, 2, 42, 9, 39, 15],
+        [-39, 21, -34, 25, -33, 31],
+        [16, 37 + j, 20, 33 + j, 26, 33 + j],
+      ])
+        for (let i = 0; i + 3 < l.length; i += 2) ln(...at(l[i], l[i + 1]), ...at(l[i + 2], l[i + 3]), (x, y) => px(x, y, k));
+  }
+  if (LOOK.scarf) {
+    const c = LOOK.scarf.map(K);
+    pol(
+      ap([
+        [-37, 25 + j * 0.5],
+        [-24, 33 + j],
+        [0, 36 + j],
+        [24, 33 + j],
+        [37, 25 + j * 0.5],
+        [33, 37 + j],
+        [15, 44 + j],
+        [-15, 44 + j],
+        [-33, 37 + j],
+      ]),
+      (x, y) => {
+        F[y * GW + x] = c[(((x - hd.x) * 0.35 + (y - hd.y)) & 7) < 2 ? 2 : bay(x, y) < 0.4 ? 0 : 1];
+        M[y * GW + x] = 9;
+      },
+    );
+    rim();
+  }
+  if (LOOK.goggles) {
+    for (const y of [-29, -28, -27]) ln(...at(-36, y + 5), ...at(-10, y), (a, b) => px(a, b, K('#2a1c14')));
+    for (const y of [-29, -28, -27]) ln(...at(10, y), ...at(36, y + 5), (a, b) => px(a, b, K('#2a1c14')));
+    for (const s of [-1, 1]) {
+      const p = at(s * 9, -30);
+      disc(p[0], p[1], 9.5, DARK);
+      disc(p[0], p[1], 8.5, IRON[4]);
+      disc(p[0], p[1], 6.5, K('#3a1a14'));
+      disc(p[0], p[1], 5.5, PAL.amber[1]);
+      rc(p[0] - 3, p[1] - 4, 3, 2, PAL.amber[0]);
+      rc(p[0] + 1, p[1] + 2, 2, 1, PAL.amber[2]);
+    }
+  }
+  if (LOOK.crown) {
+    /* a crown made of bolts */
+    const g = LOOK.hot ? PAL.bone : PAL.gold;
+    for (let i = -2; i <= 2; i++) {
+      const y = -33 + abs(i) * 1.3,
+        h = i % 2 ? 10 : 14;
+      pol(
+        ap([
+          [i * 9 - 2, y],
+          [i * 9 - 2, y - h],
+          [i * 9 + 2, y - h],
+          [i * 9 + 2, y],
+        ]),
+        (a, b) => {
+          F[b * GW + a] = g[b & 1 ? 1 : 2];
+          M[b * GW + a] = 9;
+        },
+      );
+      pol(
+        ap([
+          [i * 9 - 4, y - h],
+          [i * 9 - 2, y - h - 4],
+          [i * 9 + 2, y - h - 4],
+          [i * 9 + 4, y - h],
+        ]),
+        (a, b) => {
+          F[b * GW + a] = g[0];
+          M[b * GW + a] = 9;
+        },
+      );
+    }
+    pol(
+      ap([
+        [-23, -30],
+        [-10, -34],
+        [10, -34],
+        [23, -30],
+        [22, -25],
+        [10, -29],
+        [-10, -29],
+        [-22, -25],
+      ]),
+      (a, b) => {
+        F[b * GW + a] = g[bay(a, b) < 0.3 ? 0 : 1];
+        M[b * GW + a] = 9;
+      },
+    );
+    rim();
+  }
+  if (LOOK.storm && hs(fl(T * 7)) > 0.55) {
+    /* small lightning between the spikes */
+    const n = fl(T * 14),
+      i = fl(hs(fl(T * 7) + 3) * 4) - 2;
+    let q = at(i * 12 + 1, -42);
+    for (let k = 1; k <= 4; k++) {
+      const p = at(i * 12 + 1 + k * 3, -42 + (hs(n + k) - 0.5) * 12);
+      ln(...q, ...p, (x, y) => px(x, y, PAL.ice[0]));
+      q = p;
+    }
+  }
 }
 
 const eyeK = (s) => (kind === 'wink' ? (s < 0 ? 'eye' : 'happy') : kind === 'patch' ? (s < 0 ? 'eye' : 'none') : kind);
@@ -1328,12 +1584,34 @@ let grpN = '',
 const grpOf = (k) => grpN || (/^(rise|fall)\d/.test(k) ? 'rpm' : /^(hot|red|crev|brake)$/.test(k) ? 'warn' : 'talk');
 let tx = null,
   tbx = 0,
-  cool = 0,
   talk = 'Sometimes',
   wild = 'Normal',
   deck = [],
   lastX = '';
-const lastS = {};
+/* seconds of silence after every text. Warnings may always speak */
+const HUSH = { Sometimes: 120, Always: 40 };
+let hush = 0,
+  must = false;
+/* when he said each line, also from earlier trips: the line he has not used for the longest time comes first */
+let said = {};
+try {
+  said = JSON.parse(localStorage.getItem('face-said')) || {};
+} catch {}
+const keyOf = (l) => {
+  let h = 7;
+  for (const c of String(l)) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return h.toString(36);
+};
+function pick(a, always) {
+  const now = rd(Date.now() / 1000),
+    q = a.map((l) => [said[keyOf(l)] || 0, Math.random(), l]).sort((x, y) => x[0] - y[0] || x[1] - y[1])[0];
+  if (!always && now - q[0] < 2700) return null; /* everything here was said in the last 45 minutes: stay quiet */
+  said[keyOf(q[2])] = now;
+  try {
+    if (!demo) localStorage.setItem('face-said', JSON.stringify(said));
+  } catch {}
+  return q[2];
+}
 try {
   const a = localStorage.getItem('face-talk'),
     b = localStorage.getItem('face-wild');
@@ -1342,16 +1620,15 @@ try {
 } catch {}
 const wait = () => ({ Calm: 150, Normal: 45, Lively: 12 })[wild] * (1 + Math.random());
 function say(k, p, force, list) {
-  if (talk === 'Off' || !(list || SAY[k]) || (!force && talk !== 'Always' && p < 1 && (cool > 0 || Math.random() > p))) {
+  const a = (list || SAY[k])?.filter((l) => LOOK.spikes || !/my spikes/i.test(l)),
+    now = must || grpN === 'warn' || /^(hot|red|crev)$/.test(k);
+  const line = talk === 'Off' || !a?.length || (!now && (hush > 0 || (!force && Math.random() > p))) ? null : pick(a, now || a.length === 1);
+  if (!line) {
     if (xp || force) tx = null;
     return;
   }
-  const a = list || SAY[k];
-  let i = fl(Math.random() * a.length);
-  if (a.length > 1 && i === lastS[k]) i = (i + 1) % a.length;
-  lastS[k] = i;
   const L = [''];
-  const src = typeof a[i] === 'function' ? a[i]() : a[i];
+  const src = typeof line === 'function' ? line() : line;
   for (const w of src.split(' ')) {
     const q = L[L.length - 1],
       n = q ? q + ' ' + w : w;
@@ -1359,10 +1636,10 @@ function say(k, p, force, list) {
     else L[L.length - 1] = n;
   }
   tx = { g: grpOf(k), up: /^rise/.test(k), t: L.join('\n'), L, n: 0 };
-  cool = 22;
+  hush = demo ? 10 : HUSH[talk];
 }
 function textbox(dt) {
-  cool = max(0, cool - dt);
+  if (!tx) hush = max(0, hush - dt);
   if (tx) {
     tx.n = min(tx.t.length, tx.n + dt * 22);
     if (tx.n >= tx.t.length && (tx.hold = (tx.hold || 0) + dt) > 3.4) {
@@ -1456,6 +1733,8 @@ function strip() {
   } else {
     const N0 = NAME.toUpperCase();
     text(N0, rd(80 - tw(N0, 2) / 2), 132, PAL.red[1], 2);
+    const q = 'Lv ' + (peek >= 0 ? max(1, peek * 10) : lvNow());
+    text(q, rd(80 - tw(q) / 2), 148, PAL.gold[1]);
   }
   const mx = (rd(S.mix) > 0 ? '+' : '') + rd(S.mix) + '%',
     sl = [];
@@ -1465,14 +1744,19 @@ function strip() {
       ['Air ' + rd(S.iat) + '°C', S.iat >= 60 ? bad : w, S.iat >= 60],
       ['Mix ' + mx, abs(S.mix) > 12 ? bad : w, t.mix > 4],
     );
+  if (S.load != null) sl.push(['Load ' + rd(S.load) + '%', S.load > 85 ? PAL.gold[1] : w, 0]);
+  if (S.volt != null) sl.push([S.volt.toFixed(1) + ' V', t.lowV > 5 || t.highV > 5 ? bad : w, t.lowV > 5 || t.highV > 5]);
+  if (S.cat != null) sl.push(['Exh ' + rd(S.cat) + '°C', t.cat > 5 ? bad : w, t.cat > 5]);
   if (HASF) sl.push([S.speed > 5 ? l100().toFixed(1) + ' L' : S.lh.toFixed(1) + ' L/h', l100() > 17 ? PAL.gold[1] : w, 0]);
+  const lv = levelOf(allKm());
+  sl.push([`Lv ${lvNow()}` + (demo || lvNow() > 99 ? '' : ` ${fl(lv.part * 100)}%`), PAL.gold[1], 0]);
   if (!HASR) {
     sl.push([t.km < 10 ? t.km.toFixed(1) + ' km' : rd(t.km) + ' km', w, 0], [hm(t.drive), w, 0]);
     if (alt != null) sl.push([rd(alt) + ' m', w, 0]);
   }
   const rp = [(vN = stick(vN, D.rpm / 50)) * 50 + ' RPM', D.rpm >= 6000 ? bad : w, 0],
     al = sl.filter((q) => q[2]),
-    z = al.length ? al[fl(T / 2) % al.length] : HASR && T % 10 < 6 ? rp : sl[fl(T / 10) % sl.length];
+    z = al.length ? al[fl(T / 2) % al.length] : HASR && T % 8 < 4 ? rp : sl[fl(T / 8) % sl.length];
   if (S.rpm >= 300 && (!z[2] || (T * 3) % 1 < 0.65)) text(z[0], rd(80 - tw(z[0]) / 2), 147, z[1]);
   for (const i of OUT) F[i] = 0xff000000;
 }
@@ -1543,6 +1827,14 @@ const NEW = () => ({
   thirst: 0,
   air: 0,
   mix: 0,
+  lowV: 0,
+  up: 0,
+  dn: 0,
+  side: 0,
+  turns: [],
+  highV: 0,
+  cat: 0,
+  heavy: 0,
   warm: 0,
   crev: 0,
   hb: [],
@@ -1591,10 +1883,71 @@ function carModel(dt) {
       : v < 2
         ? 0.8 + (max(0, S.rpm - 800) / 1000) * 1.3
         : 0.8 + v * 0.032 + (v * v) / 2300 + a * v * 0.022 + (max(0, S.rpm - 3000) / 1000) * 3;
+  S.volt = 14.1;
+  S.load = cl(18 + a * 6 + v * 0.25, 0, 100);
+  S.cat = mix(S.cat ?? 300, 450 + S.load * 5, 1 - exp(-dt / 8));
   S.mix = mix(S.mix, S.rpm < 300 ? 0 : ac > 5 ? -7 : ac < -6 ? 9 : sin(T * 0.7) * 2, 1 - exp(-dt * 2));
 }
 /* Rules, most important first. gap = seconds before he may repeat it. once = one time per trip or per stop */
 const R_ = [
+  {
+    id: 'cat',
+    u: 1,
+    gap: 300,
+    if: () => t.cat > 8,
+    face: ['Headache'],
+    say: [() => `Exhaust ${rd(S.cat)}°C! Ease off, let it cool.`],
+  },
+  {
+    id: 'lowV',
+    u: 1,
+    gap: 600,
+    if: () => t.lowV > 30,
+    face: ['Exhausted'],
+    say: [() => `Only ${S.volt.toFixed(1)} V. Check the alternator.`],
+  },
+  {
+    id: 'highV',
+    u: 1,
+    gap: 600,
+    if: () => t.highV > 10,
+    face: ['Headache'],
+    say: [() => `${S.volt.toFixed(1)} V is too high! Check the charging.`],
+  },
+  {
+    id: 'climb',
+    gap: 900,
+    if: () => t.up > 8 && S.speed > 10,
+    face: ['Battle ready', 'Exhausted', 'Growl'],
+    say: ['Up we go! Push, driver!', 'I can smell the clouds.', 'This hill owes me fuel.', 'Goats do this for fun?', 'My knees! I mean, my pistons!'],
+  },
+  {
+    id: 'descent',
+    gap: 900,
+    if: () => t.dn > 8 && S.speed > 10,
+    face: ['Nervous', 'Grin', 'Shocked'],
+    say: ['Low gear, driver. Save the brakes.', 'Down is easy. Stopping is not.', 'Gravity is driving now.', 'Free speed! Careful with it.'],
+  },
+  {
+    id: 'curves',
+    gap: 900,
+    if: () => t.turns.length >= 6 && S.speed > 20,
+    face: ['Dizzy', 'Grin', 'Boss'],
+    say: [
+      'Left, right, left... I am dizzy.',
+      'Who drew this road? A snake?',
+      'Now this is a road!',
+      'My neck gets a workout.',
+      'Smooth hands. I like it.',
+    ],
+  },
+  {
+    id: 'heavy',
+    gap: 420,
+    if: () => t.heavy > 6,
+    face: ['Battle ready', 'Impatient'],
+    say: ['Full load! I am lifting the whole road!', 'Heavy work. Pay me in fuel.', 'Who packed so much stuff?'],
+  },
   {
     id: 'mixL',
     u: 1,
@@ -1778,6 +2131,7 @@ function think(dt) {
     hbOn = b;
     watch(dt);
     betTick(dt);
+    levelTick(dt);
     t.mood = cl(t.mood + dt * (mov ? 0.004 : -0.003) - (t.stops.length > 3 ? dt * 0.01 : 0), -1, 1);
   } else {
     if (wasOn && t.trip > 60) endTrip();
@@ -1791,6 +2145,7 @@ function think(dt) {
     if (cur[2]) return;
     for (const r of R_) {
       if (r.once ? r.id in fired : clock - (fired[r.id] ?? -1e9) < r.gap) continue;
+      if (!r.u && hush > 0 && talk !== 'Off') continue;
       if ((quiet > 0 || (src_ !== 1 && (tx || xp))) && !(r.u && quiet < 6)) continue;
       if (r.if()) {
         fire(r);
@@ -1874,24 +2229,14 @@ try {
   const v = localStorage.getItem('face-humour');
   if (/^(Polite|Cheeky|Brutal)$/.test(v)) level = v;
 } catch {}
-const bags = new Map(),
-  from = (a) => {
-    let b = bags.get(a);
-    if (!b || !b.length) {
-      b = a.map((_, i) => i);
-      for (let i = b.length; i-- > 1;) {
-        const j = fl(Math.random() * (i + 1));
-        [b[i], b[j]] = [b[j], b[i]];
-      }
-      bags.set(a, b);
-    }
-    return a[b.pop()];
-  },
+const from = (a) => pick(a, true),
   any = (...a) => a[fl(Math.random() * a.length)];
 function next_() {
   const q = seq.shift();
   grpN = seqG;
+  must = true;
   show(q[0], 8, 2, [q[1]]);
+  must = false;
   grpN = '';
 }
 const as = (g, f) => {
@@ -1982,6 +2327,39 @@ const LIFE = [
     ['You asked for a sign.', 'You drove past it.'],
   ],
   WARM = ['Do not tell anyone. I like you.', 'You are my favorite mistake.', 'Other drivers? I would miss you.', 'We are a good team. Shh.'];
+/* more lines, so he does not repeat himself */
+for (const [k, a] of Object.entries({
+  idle: [
+    'Red light. My old enemy.',
+    'I am counting my bolts.',
+    'We could be moving, you know.',
+    'Nice view. Of a bumper.',
+    'Breathe in. Breathe out.',
+  ],
+  trot: ['Small roads, big dreams.', 'Easy. The city bites.', 'A cat! No. A plastic bag.', 'I know this street.', 'Watch the kids and the goats.'],
+  run: [
+    'Wind in my spikes.',
+    'This is my song.',
+    'Keep this speed. Perfect.',
+    'The road likes us today.',
+    'I feel ten years younger.',
+    'No hurry. We look good.',
+  ],
+  fast: ['The lines are one long line!', 'Two hands on the wheel!', 'My spikes are singing!', 'Leave space in front of us.'],
+  gas: ['Teeth first!', 'Push me, I like it!', 'Now I am awake!', 'Dust for everyone!'],
+  brake: ['My teeth moved!', 'Easy! I have a face!', 'The road ran out?', 'Hello, windscreen.'],
+  drift: ['The tires are talking!', 'My ear touched the road!', 'Again! No. Wait. Again!', 'Hot turn!'],
+  cold: ['My joints are cracking.', 'Coffee first. Oil, I mean.', 'Slowly. I am stiff.'],
+  rise1: ['There you are, engine.', 'I hear a good song.'],
+  rise2: ['The hunt begins!', 'Warm blood, hot metal!'],
+  rise3: ['Louder than your alarm!', 'My eyebrows are smoking!'],
+  rise4: ['THE SKY HEARS US!', 'MORE METAL!'],
+  fall0: ['Whisper mode.', 'So calm. Suspicious.'],
+  fall1: ['A small rest. I earned it.', 'Back to human speed.'],
+  fall2: ['The beast sits down.', 'Half a storm is still rain.'],
+  fall3: ['Enough? I was just warming up.', 'Cooling the claws.'],
+}))
+  more(k, ...a);
 /* what he keeps after the engine is off. On the chip this goes to flash memory */
 const LV = [
     ['Stranger', 0],
@@ -2014,6 +2392,67 @@ const gain = (p) => {
   if (fr() > a) life.up = 1;
   keep();
 };
+/* ---------- levels: only distance counts. 100 km each up to level 10, then 200, 300, 400, and 500 from level 41 ---------- */
+const stepKm = (l) => 100 * min(5, fl((l - 1) / 10) + 1);
+const levelOf = (km) => {
+  let l = 1;
+  while (l < 100 && km >= stepKm(l)) km -= stepKm(l++);
+  return { l, need: stepKm(l) - km, part: l < 100 ? km / stepKm(l) : 1 };
+};
+/* all real kilometres with him, the drive of today included */
+const allKm = () => life.km + (demo ? 0 : t.km - (t.saved ? t.saved.km : 0));
+if (!life.lv) life.lv = levelOf(life.km).l;
+let demoT = 0,
+  demoLv = 1,
+  peek = -1;
+const lvNow = () => (demo ? demoLv : life.lv);
+/* peek = a look he only tries on */
+const lookNow = () => (peek >= 0 ? peek : min(10, fl(lvNow() / 10)));
+const LUP = ['I feel stronger.', 'More road. More me.', 'My bolts are growing.', 'You drive. I grow. Good deal.', 'The next one is mine too.'];
+const DRESS = [
+  '',
+  'New patches. Same bad mood.',
+  'Clean iron. I look like a soldier!',
+  'Scarf. Goggles. Dust, come here!',
+  'SPIKES! Finally! Look at them!',
+  'A crown! Kneel, small cars!',
+  'Bone and horns. The dunes fear me.',
+  'Something green lives in me now.',
+  'I have LIGHTNING. Stand back.',
+  'They will sing about us, driver.',
+  'I AM FIRE. I never end.',
+];
+function levelTick(dt) {
+  if (demo) {
+    /* the demo shows every look, 20 seconds each */
+    demoT += dt;
+    const l = min(100, max(1, fl(demoT / 20) * 10));
+    if (l > demoLv) {
+      demoLv = l;
+      flash = 1;
+      hv += 10;
+      if (!cur[2]) talkSeq([['Victory', `LEVEL ${l}! Now I am ${LOOKS[l / 10].name}!`]]);
+    }
+    return;
+  }
+  const l = levelOf(allKm()).l,
+    a = life.lv;
+  if (l <= a || !running || tx || xp || seq.length || cur[2] || S.speed > 125) return;
+  life.lv = l;
+  keep();
+  const n = fl(l / 10);
+  hv += 10;
+  if (n > fl(a / 10)) {
+    flash = 1;
+    talkSeq(
+      [
+        ['Victory', `LEVEL ${l}! Now I am ${LOOKS[n].name}!`],
+        ['Proud', DRESS[n]],
+      ],
+      'friend',
+    );
+  } else talkSeq([['Victory', `LEVEL ${l}! ${pick(LUP, true)}`]], 'friend');
+}
 const ago = (d) => {
     const n = rd((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
     return n < 1 ? 'Last trip' : n === 1 ? 'Yesterday' : n + ' days ago';
@@ -2163,6 +2602,7 @@ function betTick(dt) {
       S.speed < 110 &&
       S.temp > 70 &&
       quiet <= 0 &&
+      hush <= 0 &&
       !tx &&
       !xp &&
       level !== 'Polite' &&
@@ -2201,8 +2641,21 @@ const MOVE = {
       7,
       2,
       f
-        ? ['MY SPINE! That was a speed bump!', 'We were flying! I am not a plane!']
-        : [`Speed bump number ${bumps}. Who builds these?`, 'Ouch. My suspension felt that.', 'Hop! Again? HOP!'],
+        ? [
+            'MY SPINE! That was a speed bump!',
+            'We were flying! I am not a plane!',
+            'My teeth changed places!',
+            'That bump will remember us.',
+            'Brake BEFORE the bump. Before!',
+          ]
+        : [
+            `Speed bump number ${bumps}. Who builds these?`,
+            'Ouch. My suspension felt that.',
+            'Hop! Again? HOP!',
+            'Sneaky bump. No paint, no shame.',
+            'My coffee! I mean, my oil!',
+            'Camels have fewer bumps.',
+          ],
     );
   },
   side() {
@@ -2232,7 +2685,7 @@ const tell = (l) => {
 };
 function moment() {
   const p = { Polite: 0.35, Cheeky: 0.6, Brutal: 0.85 }[level];
-  if (talk === 'Off' || S.speed > 110 || t.drive > 10800 || Math.random() > p) return show(draw_(), 7, 1);
+  if (talk === 'Off' || hush > 0 || S.speed > 110 || t.drive > 10800 || Math.random() > p) return show(draw_(), 7, 1);
   const x = Math.random();
   if (fr() > 1 && x < 0.08) return show(any('Respect', 'Wink'), 7, 2, [from(WARM)]);
   if (x < 0.24) return tell(TIME[slot()]);
@@ -2286,6 +2739,20 @@ R_.splice(
     ['Who are you? Where is my driver?', '5 calm minutes. Are you sick?'],
   ),
 );
+for (const [id, a] of Object.entries({
+  jam: ['I aged two years here.', 'We are parked. With noise.', 'Walking is faster. For you.'],
+  hard: ['My nose is flat already.', 'Brake early. Live long.'],
+  thirst: ['The petrol man knows my name.', 'I drank a small lake.'],
+  steady: ['The road is straight. Are you?', 'Open a window. Stay sharp.'],
+  smooth: ['So smooth, I almost slept.', 'Who taught you? Not me.'],
+  eco: ['The petrol man misses us.'],
+  idle2: ['I spy... a wall.', 'Did we arrive? Is this it?'],
+  idle5: ['My seat is asleep already.'],
+  race: ['Zero to red light. New record.', 'The light was red all along.'],
+  snail: ['A snail waved at me.', 'I grew a beard on this road.'],
+  brake2: ['Again?! I just fixed my face.', 'My seatbelt needs a seatbelt.'],
+}))
+  R_.find((r) => r.id === id).say.push(...a);
 function watch(dt) {
   /* small extra memories for the mocking rules */
   t.fastT = ac > 6 ? clock : t.fastT;
@@ -2293,6 +2760,20 @@ function watch(dt) {
   t.brT = ac < -14 ? clock : t.brT;
   t.show = S.speed < 2 && S.rpm > 3000 && S.temp >= 60 ? t.show + dt : 0;
   t.high = S.rpm > 4000 && S.speed > 5 && S.speed < 90 ? t.high + dt : 0;
+  /* new cars let the voltage drop on purpose for a while: only a long, really low value counts */
+  t.lowV = S.rpm > 600 && S.volt != null && S.volt < 12 ? t.lowV + dt : 0;
+  t.highV = S.volt > 15.3 ? t.highV + dt : 0;
+  t.cat = S.cat > 950 ? t.cat + dt : 0;
+  t.heavy = S.load > 85 && S.speed > 15 ? t.heavy + dt : 0;
+  t.up = hill > 0.45 ? t.up + dt : 0;
+  t.dn = hill < -0.45 ? t.dn + dt : 0;
+  /* a curvy road: 6 turns, left and right, in 90 seconds */
+  const side = abs(steer) > 0.35 ? Math.sign(steer) : 0;
+  if (side && side !== t.side) {
+    t.side = side;
+    t.turns.push(clock);
+  }
+  t.turns = t.turns.filter((q) => clock - q < 90);
   t.slow = S.speed > 8 && S.speed < 34 && abs(ac) < 3 ? t.slow + dt : 0;
   t.hbNew = max(0, t.hbNew - dt);
   if (cur[2]) seq = [];
@@ -2373,6 +2854,18 @@ function mind() {
 }
 /* the backgrounds are 102 rows: move them down and grow the sky for the round screen */
 const top = new Uint32Array(4 * GW);
+/* the world leans in a turn, and the horizon sinks on a climb or rises on a descent */
+const view = new Uint32Array(102 * GW);
+function world() {
+  const a = steer * 0.13,
+    b = hill * 9;
+  if (abs(a) < 0.008 && abs(b) < 0.5) return;
+  view.set(F.subarray(0, 102 * GW));
+  for (let x = 0; x < GW; x++) {
+    const o = rd((x - 80) * a - b);
+    if (o) for (let y = 0; y < 102; y++) F[y * GW + x] = view[cl(y + o, 0, 101) * GW + x];
+  }
+}
 function lift() {
   top.set(F.subarray(0, 4 * GW));
   F.copyWithin(OY * GW, 0, 102 * GW);
@@ -2384,6 +2877,7 @@ function scene(dt) {
     sp = cl(D.speed / 140, 0, 1);
   GH = 102;
   BG[bg]();
+  world();
   GH = 160;
   lift();
   ft += dt;
@@ -2693,6 +3187,7 @@ function scene(dt) {
 }
 
 function frame(dt) {
+  flash = max(0, flash - dt * 1.4);
   const pv = D.speed,
     q = 1 - exp(-dt * 7);
   D.speed = mix(D.speed, S.speed, q);
@@ -2705,7 +3200,7 @@ function frame(dt) {
   let m = mind();
   const calm = !m[2] && !/off|cold/.test(m[0]);
   if (calm && ac < -HB) m = ['brake', 'Whoa!'];
-  else if (!m[2] && abs(steer) > 0.45 && S.speed > 25 && !cur[2]) m = ['drift', 'Drifting!'];
+  else if (!m[2] && abs(steer) > 0.9 && S.speed > 25 && !cur[2]) m = ['drift', 'Drifting!'];
   {
     const b = m[0],
       need = m[2] ? 0.5 : b === 'brake' ? 0.12 : b === 'drift' ? 0.4 : b === 'off' || cur[0] === 'off' ? 0.2 : /gas|cold/.test(b) ? 0.7 : 2.2;
@@ -2752,11 +3247,12 @@ function frame(dt) {
       src_ = 1;
       xt = 0;
       xl = 6;
-      rpmT = demo ? 4 : talk === 'Always' ? 10 : 18;
+      rpmT = demo ? 4 : 30;
       hv -= 1.5;
       say(k, 1, 1);
     }
   }
+  hill = mix(hill, hillTo, 1 - exp(-dt * 1.2));
   tiltT -= dt;
   if (tiltT < 0) tiltTo = 0;
   tilt = mix(tilt, tiltTo, 1 - exp(-dt * 3));
@@ -2769,6 +3265,7 @@ function frame(dt) {
     g.mw += exc * 4;
     g.mc += exc * 2;
     g.exh = max(g.exh, exc * 1.1);
+    g.exh = max(g.exh, hill * 0.9);
     if (calm) g.fire = max(g.fire, cl((S.rpm - 3600) / 3400, 0, 0.8));
   }
   const wk = e.k || 'eye',
@@ -2829,26 +3326,29 @@ function frame(dt) {
                     : xp
                       ? [0, 0]
                       : abs(steer) > 0.2
-                        ? [steer * 1.3, 0]
-                        : lt;
+                        ? [cl(steer * 2.2, -1.5, 1.5), 0]
+                        : abs(hill) > 0.35
+                          ? [lt[0] * 0.5, -hill * 1.6]
+                          : lt;
     look = look.map((v, i) => mix(v, l2[i], 1 - exp(-dt * 18)));
   }
   const hard = /Rage|War cry|Maniac|Nitro/.test(xp) ? 1.5 : xp ? 0 : cur[0] === 'red' ? 1.8 : cur[0] === 'cold' ? 1.2 : exc * 0.9,
     bob = sin(T * (cur[0] === 'off' ? 1.4 : 2.6)) * 1.1,
     la = /[Ll]augh|Victory|Party|Clown/.test(xp) ? -abs(sin(T * 13)) * 4 : 0;
   hd = {
-    x: stick(hd.x, 80 + X.lx + steer * 9 + sin(T * 79) * hard),
+    x: stick(hd.x, 80 + X.lx + steer * 13 + sin(T * 79) * hard),
     y: stick(
       hd.y,
       76 -
         tbx * (tx || textbox.L ? 2 + 6 * (textbox.L || [0]).length : 0) +
-        X.ly +
+        X.ly -
+        hill * 5 +
         bob +
         la +
         hit * 6 +
         (sin(T * 67) * hard * 0.7 + sin(dist * 0.12) * cl(D.speed / 140, 0, 1)),
     ),
-    r: stick(hd.r, X.rol + steer * 0.2 + tilt, 80),
+    r: stick(hd.r, X.rol + steer * 0.28 + tilt, 80),
     z: stick(hd.z, X.sz * (1 + hit * 0.05) * 1.16 * (1 - tbx * 0.17), 80),
   };
   scene(dt);
@@ -3266,6 +3766,24 @@ function newSpeed(v) {
   lastV = n;
   rate = max(2, abs(target - S.speed) / (g * 1.05));
 }
+/* hill from GPS height over the last 200 metres: 10% steep = full effect. Works in any phone holder */
+let way = [];
+function slope(c_) {
+  const d = t.km * 1000,
+    old = way[way.length - 1];
+  if (c_.altitude == null || (c_.altitudeAccuracy ?? 99) > 15 || (old && (d < old[0] || d - old[0] > 150))) way = [];
+  if (demo || c_.altitude == null || (c_.altitudeAccuracy ?? 99) > 15) return;
+  if (old && way.length && d - old[0] < 5) return;
+  way.push([d, c_.altitude]);
+  while (way.length > 2 && d - way[0][0] > 200) way.shift();
+  if (d - way[0][0] < 80) return void (hillTo = way.length < 2 ? 0 : hillTo);
+  /* best straight line through the points: one wrong height does not matter much */
+  const n = way.length,
+    mx = way.reduce((q, p) => q + p[0], 0) / n,
+    my = way.reduce((q, p) => q + p[1], 0) / n,
+    k = way.reduce((q, p) => q + (p[0] - mx) * (p[1] - my), 0) / way.reduce((q, p) => q + (p[0] - mx) ** 2, 0);
+  hillTo = abs(k) < 0.03 ? 0 : cl(k * 10, -1, 1);
+}
 function gps() {
   if (!navigator.geolocation) {
     geoErr = 'This browser has no GPS access';
@@ -3279,6 +3797,7 @@ function gps() {
       fixAcc = c_.accuracy;
       lastFix = n;
       if (c_.altitude != null && (c_.altitudeAccuracy ?? 99) < 40) alt = c_.altitude;
+      slope(c_);
       let v = c_.speed;
       if ((v == null || v < 0) && prevPos) {
         const R = 6371000,
@@ -3335,7 +3854,7 @@ function motion(e) {
   st = abs(yawS) > 0.05 ? cl((-ms * yawS) / 5, -1.2, 1.2) : 0;
   if (a && a.x != null) {
     const z = abs(a.x * u[0] + a.y * u[1] + a.z * u[2]);
-    if (z > 4.5 && S.speed > 5 && S.speed < 80 && performance.now() - bumpT > 9000) {
+    if (z > 4.5 && S.speed > 5 && S.speed < 80 && performance.now() - bumpT > 15000) {
       bumpT = performance.now();
       if (!cur[2] && !seq.length && quiet < 8) MOVE.bump();
       else bumps++;
@@ -3422,7 +3941,7 @@ function obdLost() {
   link++;
   unhear(); /* or every answer would be read twice after a reconnect */
   obdOn = HASR = HASF = false;
-  Object.assign(S, { temp: 90, iat: 36, mix: 0, lh: 0 });
+  Object.assign(S, { temp: 90, iat: 36, mix: 0, lh: 0, ...NONE });
   if (running) S.rpm = 1500;
 }
 const COPY = 'Copy the link',
@@ -3521,7 +4040,14 @@ async function poll(me) {
     fuelRate = true,
     codes = -1,
     miss = 0;
-  const slow = ['05', '0F', 'trim', 'fuel'];
+  /* one of these after every RPM and speed; what the car never answers is dropped */
+  let slow = ['05', 'fuel', '0F', '04', 'trim', 'fuel', '42', '04', '3C'];
+  const no = {},
+    extra = {
+      '04': (b) => (S.load = (b[0] * 100) / 255),
+      42: (b) => b.length > 1 && (S.volt = (b[0] * 256 + b[1]) / 1000),
+      '3C': (b) => b.length > 1 && (S.cat = (b[0] * 256 + b[1]) / 10 - 40),
+    };
   while (me === link) {
     if (demo) {
       await nap(500);
@@ -3539,8 +4065,12 @@ async function poll(me) {
     }
     b = await ask('0D');
     if (b) newSpeed(b[0]);
-    const k = slow[n++ % 4];
-    if (k === '05') {
+    const k = slow[n++ % slow.length];
+    if (extra[k]) {
+      b = await ask(k);
+      if (b) extra[k](b);
+      else if ((no[k] = (no[k] || 0) + 1) > 2) slow = slow.filter((q) => q !== k);
+    } else if (k === '05') {
       b = await ask('05');
       if (b) S.temp = b[0] - 40;
     } else if (k === '0F') {
@@ -3588,12 +4118,26 @@ const ui_ = () => {
     ['mVoice', 'Voices', vox],
   ])
     $(i).innerHTML = `${v}<small>${k}</small>`;
+  const l = levelOf(allKm()),
+    n = fl(life.lv / 10);
+  $('lvl').textContent =
+    `Level ${life.lv}. ` +
+    (n ? LOOKS[n].name + '. ' : 'No name yet. ') +
+    (life.lv < 100 ? `${Math.ceil(l.need)} km to level ${life.lv + 1}` : 'The top!');
+  $('look0').innerHTML =
+    peek < 0
+      ? 'See all his looks<small>Tap to try them on</small>'
+      : `${peek ? 'Level ' + peek * 10 + ': ' + LOOKS[peek].name : 'Level 1: no name yet'}<small>Only a preview, tap for the next</small>`;
 };
 let permitted = false,
   starting = false;
 async function begin(d) {
   if (starting) return;
   starting = true;
+  peek = -1;
+  xp = '';
+  demoT = 0;
+  demoLv = 1;
   if (demo && !d) {
     /* a demo drive never counts as a real trip */
     t = NEW();
@@ -3609,6 +4153,8 @@ async function begin(d) {
     await m;
   }
   starting = false;
+  st = hillTo = hush = 0;
+  way = [];
   lastV = 0;
   awake();
   running = true;
@@ -3620,7 +4166,7 @@ async function begin(d) {
   } else {
     if (!obdOn) {
       HASR = HASF = false;
-      Object.assign(S, { speed: 0, rpm: 1500, temp: 90, iat: 36, mix: 0, lh: 0 });
+      Object.assign(S, { speed: 0, rpm: 1500, temp: 90, iat: 36, mix: 0, lh: 0, ...NONE });
     }
   }
   ui_();
@@ -3644,6 +4190,15 @@ cv.addEventListener('click', () => {
   $('obdBox').hidden = true;
   if (running) $('menu').hidden = !$('menu').hidden;
 });
+$('look0').addEventListener('click', () => {
+  peek = peek > 9 ? -1 : peek + 1;
+  flash = 0.6;
+  /* wake him up to show the new look */
+  xp = peek < 0 ? '' : any('Grin', 'Smirk', 'Proud', 'Boss');
+  xt = 0;
+  xl = 10;
+  ui_();
+});
 $('close').addEventListener('click', () => {
   $('menu').hidden = true;
 });
@@ -3660,6 +4215,7 @@ $('mBg').addEventListener('click', () => {
 });
 $('mTalk').addEventListener('click', () => {
   talk = cyc(['Off', 'Sometimes', 'Always'], talk);
+  hush = 0;
   if (talk === 'Off') {
     tx = null;
     seq = [];
@@ -3702,7 +4258,7 @@ $('end').addEventListener('click', () => {
   }
   demo = false;
   running = false;
-  target = 0;
+  target = st = hillTo = 0;
   Object.assign(S, { speed: 0, rpm: 0 });
   seq = [];
   tx = null;
@@ -3778,6 +4334,7 @@ function loop(n) {
     if (!obdOn && lastFix && n - lastFix > 20000 && target) {
       target = 0;
       rate = 4;
+      hillTo = 0;
     }
     S.speed += cl(target - S.speed, -rate * dt, rate * dt);
   }
